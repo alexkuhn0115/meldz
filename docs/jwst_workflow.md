@@ -71,6 +71,33 @@ The result includes:
 - line-intensity summaries;
 - posterior predictive helpers through the lower-level API.
 
+## Plotting
+
+MELDz includes small matplotlib helpers for common visual checks:
+
+```python
+fig, ax = meldz.plot_spectrum(data)
+fig, ax = meldz.plot_redshift_posterior(result["zeta_posterior"])
+```
+
+For posterior predictive checks:
+
+```python
+draws = meldz.sample_posterior_predictive(y, hyperparams, result)
+predictive = meldz.posterior_predictive_summary(data, draws)
+fig, ax = meldz.plot_posterior_predictive(predictive)
+```
+
+If matplotlib is not already installed, use:
+
+```bash
+python3 -m pip install -e ".[plots]"
+```
+
+`plot_spectrum` uses `wavelength`, `flux`, and either `err` or `error` columns
+by default. The dotted grey curves show plus/minus two reported standard errors
+around the observed flux values.
+
 ## Current Limitations
 
 The first user-facing workflow is JWST-oriented. A cleaner helper for going from

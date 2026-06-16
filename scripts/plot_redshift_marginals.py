@@ -16,6 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault("MPLCONFIGDIR", str(Path(tempfile.gettempdir()) / "emline_matplotlib"))
 
+from meldz.plotting import plot_redshift_posterior
+
 
 DEFAULT_SPECTRA = ["spec_00004", "spec_00033", "spec_02263"]
 
@@ -80,18 +82,6 @@ def _safe_filename(name):
     return re.sub(r"[^A-Za-z0-9_.-]+", "_", str(name)).strip("_") or "spectrum"
 
 
-def _draw_one(ax, curr, title=None):
-    ax.axhline(0.0, color="black", linewidth=0.8)
-    ax.vlines(curr["zeta"], 0.0, curr["post_weight"], color="black", linewidth=1.2)
-    ax.set_ylabel("Marginal posterior density")
-    if title is not None:
-        ax.set_title(title)
-    ymax = float(curr["post_weight"].max())
-    ax.set_ylim(bottom=-0.004 * max(1.0, ymax), top=max(0.01, ymax * 1.08))
-    ax.spines["top"].set_visible(True)
-    ax.spines["right"].set_visible(True)
-
-
 def write_redshift_plots(posterior, output, individual_dir=None):
     import matplotlib
 
@@ -111,7 +101,8 @@ def write_redshift_plots(posterior, output, individual_dir=None):
     )
     for ax, spec_name in zip(axes.ravel(), spectra):
         curr = posterior[posterior["spectrum"] == spec_name].sort_values("zeta")
-        _draw_one(ax, curr, title=spec_name)
+        plot_redshift_posterior(curr, ax=ax)
+        ax.set_title(spec_name)
     axes[-1, 0].set_xlabel("Redshift")
     fig.tight_layout()
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -124,9 +115,7 @@ def write_redshift_plots(posterior, output, individual_dir=None):
     individual_dir.mkdir(parents=True, exist_ok=True)
     for spec_name in spectra:
         curr = posterior[posterior["spectrum"] == spec_name].sort_values("zeta")
-        fig, ax = plt.subplots(figsize=(7.8, 3.8))
-        _draw_one(ax, curr)
-        ax.set_xlabel("Redshift")
+        fig, ax = plot_redshift_posterior(curr)
         fig.tight_layout()
         fig.savefig(individual_dir / f"{_safe_filename(spec_name)}.png", dpi=180)
         plt.close(fig)

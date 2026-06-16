@@ -120,6 +120,9 @@ class StructuralParityTests(unittest.TestCase):
             "hpd_grid_multimodal",
             "load_hyperparams_from_fixture",
             "make_alt_context",
+            "plot_posterior_predictive",
+            "plot_redshift_posterior",
+            "plot_spectrum",
             "posterior_predictive_summary",
             "sample_posterior_predictive",
             "summarize_param_grid",
@@ -456,6 +459,47 @@ class StructuralParityTests(unittest.TestCase):
         self.assertEqual(len(pred), y.size)
         for column in ["wavelength", "flux", "median", "lower", "upper", "segment"]:
             self.assertIn(column, pred.columns)
+
+    def test_public_plotting_helpers_return_matplotlib_objects(self):
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        import meldz
+
+        spec_dir = FIXTURE_ROOT / "spec_00004"
+        data = pd.read_csv(spec_dir / "data.csv")
+        posterior = pd.DataFrame(
+            {
+                "zeta": [0.1, 0.2, 0.3],
+                "post_weight": [0.2, 0.7, 0.1],
+            }
+        )
+        predictive = pd.DataFrame(
+            {
+                "wavelength": data["wavelength"].iloc[:5],
+                "flux": data["flux"].iloc[:5],
+                "median": data["flux"].iloc[:5],
+                "lower": data["flux"].iloc[:5] - 1.0,
+                "upper": data["flux"].iloc[:5] + 1.0,
+                "segment": [0, 0, 0, 0, 0],
+            }
+        )
+
+        fig1, ax1 = meldz.plot_spectrum(data)
+        fig2, ax2 = meldz.plot_redshift_posterior(posterior)
+        fig3, ax3 = meldz.plot_posterior_predictive(predictive)
+
+        self.assertGreaterEqual(len(ax1.lines), 3)
+        self.assertEqual(ax1.get_xlabel(), "Observed wavelength (um)")
+        self.assertEqual(ax1.get_ylabel(), "Flux")
+        self.assertGreaterEqual(len(ax2.lines), 1)
+        self.assertEqual(ax2.get_xlabel(), "Redshift")
+        self.assertGreaterEqual(len(ax3.collections), 2)
+        self.assertEqual(ax3.get_xlabel(), "Observed wavelength (um)")
+        plt.close(fig1)
+        plt.close(fig2)
+        plt.close(fig3)
 
     def test_redshift_marginal_plot_input_matches_r_fixture(self):
         posterior = pd.read_csv(ROOT / "outputs" / "python_full_grid_all_examples_posterior.csv")

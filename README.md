@@ -68,6 +68,21 @@ uses that plug-in value for both null and alternative fits, matching the
 manuscript workflow. Advanced users can still pass `sigma2=` explicitly for
 validation or sensitivity checks.
 
+Basic matplotlib helpers are exported for immediate visual checks:
+
+```python
+fig, ax = meldz.plot_spectrum(data)
+fig, ax = meldz.plot_redshift_posterior(result["zeta_posterior"])
+fig, ax = meldz.plot_posterior_predictive(predictive_summary)
+```
+
+If you installed into an environment without matplotlib, add the plotting
+extra:
+
+```bash
+python3 -m pip install -e ".[plots]"
+```
+
 The lower-level R-parity API is also exported from `meldz`, including
 `fit_linedet_grid`, `estimate_sigma2`, `load_hyperparams_from_fixture`, and
 posterior predictive helpers.

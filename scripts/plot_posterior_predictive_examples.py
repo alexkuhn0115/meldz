@@ -19,6 +19,7 @@ from meldz.model import (
     posterior_predictive_summary,
     sample_posterior_predictive,
 )
+from meldz.plotting import plot_posterior_predictive
 from scripts.blas_threads import blas_thread_context, default_blas_threads
 from scripts.run_reproducible_examples import MVN_CDF_PRESETS
 
@@ -99,37 +100,6 @@ def run_one(spec_dir, n_draws, seed, n_jobs, blas_threads, mvn_cdf_preset):
     return pred, time.perf_counter() - started
 
 
-def draw_predictive_panel(ax, curr, title=None):
-    for _segment, group in curr.groupby("segment", sort=True):
-        ax.fill_between(
-            group["wavelength"].to_numpy(float),
-            group["lower"].to_numpy(float),
-            group["upper"].to_numpy(float),
-            color="skyblue",
-            alpha=0.35,
-            linewidth=0,
-        )
-        ax.plot(
-            group["wavelength"].to_numpy(float),
-            group["median"].to_numpy(float),
-            color="blue",
-            linewidth=1.5,
-        )
-    ax.scatter(
-        curr["wavelength"].to_numpy(float),
-        curr["flux"].to_numpy(float),
-        color="black",
-        s=18,
-        zorder=3,
-    )
-    if title is not None:
-        ax.set_title(title)
-    ax.set_ylabel("Flux")
-    ax.grid(True, which="major", color="#e6e6e6", linewidth=1.0)
-    ax.grid(True, which="minor", color="#eeeeee", linewidth=0.7)
-    ax.minorticks_on()
-
-
 def plot_predictive(summaries, path):
     import matplotlib
 
@@ -146,7 +116,8 @@ def plot_predictive(summaries, path):
     )
     for ax, spec_name in zip(axes.ravel(), spectra):
         curr = summaries[summaries["spectrum"] == spec_name].sort_values("wavelength")
-        draw_predictive_panel(ax, curr, title=spec_name)
+        plot_posterior_predictive(curr, ax=ax)
+        ax.set_title(spec_name)
     axes[-1, 0].set_xlabel("Observed wavelength (um)")
     fig.tight_layout()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -163,9 +134,7 @@ def write_individual_plots(summaries, out_dir):
     out_dir.mkdir(parents=True, exist_ok=True)
     for spec_name in summaries["spectrum"].drop_duplicates():
         curr = summaries[summaries["spectrum"] == spec_name].sort_values("wavelength")
-        fig, ax = plt.subplots(figsize=(8.0, 4.0))
-        draw_predictive_panel(ax, curr)
-        ax.set_xlabel("Observed wavelength (um)")
+        fig, ax = plot_posterior_predictive(curr)
         fig.tight_layout()
         fig.savefig(out_dir / f"{spec_name}.png", dpi=180)
         plt.close(fig)

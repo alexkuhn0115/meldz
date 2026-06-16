@@ -20,6 +20,11 @@ from meldz.model import (
     summarize_param_grid,
     truncated_mvn_mean,
 )
+from meldz.plotting import (
+    plot_posterior_predictive,
+    plot_redshift_posterior,
+    plot_spectrum,
+)
 
 fit = fit_linedet_grid
 
@@ -39,6 +44,9 @@ __all__ = [
     "hpd_grid_multimodal",
     "load_hyperparams_from_fixture",
     "make_alt_context",
+    "plot_posterior_predictive",
+    "plot_redshift_posterior",
+    "plot_spectrum",
     "posterior_predictive_summary",
     "sample_posterior_predictive",
     "summarize_param_grid",
