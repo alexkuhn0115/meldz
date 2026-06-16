@@ -10,15 +10,22 @@ It assumes the R fixtures have already been generated under
 
 ## Environment
 
-The intended environment is recorded in `environment.yml`. It includes the
-Python scientific stack, R packages used by the fixture/parity harness, `rpy2`,
-and `truncnorm`.
+The default environment is recorded in `environment.yml`. It includes the
+Python scientific stack needed for standard MELDz runs and fast parity checks.
 
 Create or refresh the environment with your preferred Conda workflow, for
 example:
 
 ```bash
 conda env update -f environment.yml
+```
+
+The optional R-backed eta-moment backend and R-dependent validation tooling live
+in `environment-validation-r.yml`:
+
+```bash
+conda env update -f environment-validation-r.yml
+python3 -m pip install -e ".[r]"
 ```
 
 The current Python runner manages BLAS/OpenMP threading for parallel grid runs:

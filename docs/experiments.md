@@ -7,6 +7,12 @@ stable public API.
 
 ## Sampler Comparisons
 
+Install the optional experiment dependencies before running these scripts:
+
+```bash
+python3 -m pip install -e ".[experiments]"
+```
+
 The current scripts under `experiments/sampler_comparisons/` include:
 
 - dynesty smoke tests for marginalized-eta targets;

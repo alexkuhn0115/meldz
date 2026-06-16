@@ -27,11 +27,22 @@ conda activate meldz
 python3 -m pip install -e .
 ```
 
-For a lighter Python-only environment, install the package directly into an
-environment with NumPy, SciPy, pandas, patsy, and `truncnorm` available:
+The default environment is Python-only. R is not required to run the standard
+MELDz workflow or the fast parity checks.
+
+For an existing Python environment with NumPy, SciPy, pandas, patsy, and
+`truncnorm` available, install the package directly:
 
 ```bash
 python3 -m pip install -e .
+```
+
+Optional R/rpy2 support for the `rpy2-tmvtnorm` eta-moment backend is kept in a
+separate validation environment:
+
+```bash
+conda env update -f environment-validation-r.yml
+python3 -m pip install -e ".[r]"
 ```
 
 ## Python API

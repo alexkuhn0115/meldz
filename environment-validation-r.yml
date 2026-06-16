@@ -1,0 +1,22 @@
+name: meldz
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - numpy
+  - pandas
+  - scipy
+  - patsy
+  - matplotlib
+  - joblib
+  - threadpoolctl
+  - r-base=4.3
+  - r-matrixstats
+  - r-mvtnorm
+  - r-tmvtnorm
+  - r-statmod
+  - r-gmm
+  - pip
+  - pip:
+      - truncnorm==0.0.2
+      - rpy2==3.5.17

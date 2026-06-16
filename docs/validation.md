@@ -19,6 +19,9 @@ selected intermediate quantities, and R reference outputs.
 
 ## Fast Parity Suite
 
+The default `environment.yml` is Python-only and is sufficient for the fast
+parity suite:
+
 Run the fast parity suite from the repository root:
 
 ```bash
@@ -47,6 +50,20 @@ python3 scripts/run_reproducible_examples.py \
 The agreement report compares Python and R outputs side by side, including log
 Bayes factors, posterior summaries, fitted parameters, and grid-level
 diagnostics.
+
+## Optional R Backend
+
+R is not required for standard MELDz runs or the fast parity checks. The
+optional `rpy2-tmvtnorm` backend is available for validation and development:
+
+```bash
+conda env update -f environment-validation-r.yml
+python3 -m pip install -e ".[r]"
+```
+
+This installs R, `tmvtnorm`, and `rpy2`. Use it only when explicitly checking
+the R-backed eta-moment implementation or regenerating R-dependent validation
+material.
 
 ## Detailed Notes
 
