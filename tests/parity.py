@@ -554,6 +554,46 @@ class StructuralParityTests(unittest.TestCase):
         self.assertEqual(ax.get_ylabel(), "Flux")
         plt.close(fig)
 
+    def test_fitted_spectrum_plot_uses_physical_line_basis(self):
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        import meldz
+
+        spec_dir = FIXTURE_ROOT / "spec_00004"
+        hyperparams, _bg_basis = load_hyperparams_from_fixture(spec_dir)
+        data = pd.read_csv(spec_dir / "data.csv")
+        y = data["flux"].to_numpy(float)
+        summary = pd.read_csv(spec_dir / "summary.csv").iloc[0]
+        mode_grid = pd.read_csv(spec_dir / "mode_grid.csv")
+        fit = fit_linedet_grid(
+            y,
+            hyperparams,
+            zeta_grid=mode_grid["zeta"].drop_duplicates().to_numpy(float)[:3],
+            delta_grid=np.array([1.0, 1.5, 2.0]),
+            sigma2=float(summary["sigma2"]),
+            zeta_resolution=0.001,
+            eta_moment_backend="truncnorm-package",
+        )
+
+        raw_W = compute_phi_matrix(fit["zeta_hat"], fit["delta_hat"], hyperparams)
+        background = (
+            float(fit["alpha_hat"])
+            + fit["null_model"]["X_perp"] @ np.asarray(fit["beta_hat"], dtype=float)
+        )
+        expected_total = background + raw_W @ np.asarray(fit["eta_fit"], dtype=float)
+
+        fit_with_bad_projected_basis = dict(fit)
+        fit_with_bad_projected_basis["W"] = np.zeros_like(fit["W"])
+        fig, ax = meldz.plot_fitted_spectrum(data, fit_with_bad_projected_basis, hyperparams)
+        blue_lines = [line for line in ax.lines if line.get_color() == "blue"]
+        plotted_y = np.concatenate([line.get_ydata() for line in blue_lines])
+
+        self.assertGreater(len(blue_lines), 0)
+        self.assertAlmostEqual(float(np.max(plotted_y)), float(np.max(expected_total)), places=8)
+        plt.close(fig)
+
     def test_redshift_marginal_plot_input_matches_r_fixture(self):
         posterior = pd.read_csv(ROOT / "outputs" / "python_full_grid_all_examples_posterior.csv")
         got = prepare_redshift_marginals(posterior)
