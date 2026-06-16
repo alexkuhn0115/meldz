@@ -57,13 +57,16 @@ result = meldz.fit(
     hyperparams,
     zeta_grid=zeta_grid,
     delta_grid=delta_grid,
-    sigma2=sigma2,
     zeta_resolution=0.001,
 )
 ```
 
 `result` is a dictionary containing the log Bayes factor, redshift posterior,
 HPD set, fitted line width, background summaries, and line-intensity summaries.
+By default, `meldz.fit` estimates the alternative-model MLE for `sigma2` and
+uses that plug-in value for both null and alternative fits, matching the
+manuscript workflow. Advanced users can still pass `sigma2=` explicitly for
+validation or sensitivity checks.
 
 The lower-level R-parity API is also exported from `meldz`, including
 `fit_linedet_grid`, `estimate_sigma2`, `load_hyperparams_from_fixture`, and

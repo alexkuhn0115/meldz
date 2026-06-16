@@ -45,13 +45,15 @@ result = meldz.fit(
     hyperparams,
     zeta_grid=zeta_grid,
     delta_grid=delta_grid,
-    sigma2=sigma2,
     zeta_resolution=0.001,
 )
 ```
 
 This is the intended public API. The lower-level `fit_linedet_grid` function is
 also exported for parity scripts and explicit grid-control workflows.
+When `sigma2` is omitted, `meldz.fit` estimates the alternative-model MLE and
+plugs the same value into the null and alternative fits. Parity scripts may
+still pass `sigma2` explicitly to compare against frozen R fixture values.
 
 Exploratory functions that go beyond the current R implementation live in
 `experiments.sampler_comparisons.extensions`. These are kept separate from the parity-focused model code.

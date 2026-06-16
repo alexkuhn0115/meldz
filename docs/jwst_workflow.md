@@ -15,8 +15,7 @@ At minimum, a fit needs:
 - line-intensity prior parameters;
 - missing detector intervals;
 - a redshift grid;
-- a line-width grid;
-- a fixed or estimated noise variance, `sigma2`.
+- a line-width grid.
 
 The current low-level API expects these pieces in the same structure used by
 the manuscript model. The validation fixtures under
@@ -46,13 +45,18 @@ result = meldz.fit(
     hyperparams,
     zeta_grid=zeta_grid,
     delta_grid=delta_grid,
-    sigma2=sigma2,
 )
 ```
 
 Here `y` is the flux vector, `hyperparams` contains the model configuration, and
 `zeta_grid` and `delta_grid` define the redshift and line-width grid used for
 integration.
+
+By default, MELDz estimates the alternative-model MLE for `sigma2` with
+`cov_case=1` and uses that plug-in value for both the null and alternative
+fits, matching the manuscript workflow. An explicit `sigma2=` value can be
+provided for validation or sensitivity checks, but this is not the recommended
+default user path.
 
 ## Outputs
 

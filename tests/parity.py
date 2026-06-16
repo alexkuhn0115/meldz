@@ -16,6 +16,7 @@ from meldz.model import (
     compute_alt_loge_point,
     compute_null_model,
     estimate_sigma2,
+    fit_linedet_grid,
     get_active,
     get_constraints,
     compute_phi_matrix,
@@ -245,6 +246,37 @@ class StructuralParityTests(unittest.TestCase):
                     self.assertGreater(abs(got - float(summary["sigma2"])), 0.05)
                 else:
                     self.assertLess(abs(got - float(summary["sigma2"])), 1.0e-4)
+
+    def test_fit_estimates_sigma2_by_default(self):
+        spec_dir = FIXTURE_ROOT / "spec_00033"
+        hyperparams, _bg_basis = load_hyperparams_from_fixture(spec_dir)
+        y = pd.read_csv(spec_dir / "data.csv")["flux"].to_numpy(float)
+        zeta_grid = pd.read_csv(spec_dir / "mode_grid.csv")["zeta"].drop_duplicates().to_numpy(float)[:3]
+        delta_grid = np.array([1.0, 1.5])
+
+        expected_sigma2 = estimate_sigma2(y, hyperparams, cov_case=1)
+        default_fit = fit_linedet_grid(
+            y,
+            hyperparams,
+            zeta_grid=zeta_grid,
+            delta_grid=delta_grid,
+            zeta_resolution=0.001,
+            eta_moment_backend="truncnorm-package",
+        )
+        explicit_fit = fit_linedet_grid(
+            y,
+            hyperparams,
+            zeta_grid=zeta_grid,
+            delta_grid=delta_grid,
+            sigma2=expected_sigma2,
+            zeta_resolution=0.001,
+            eta_moment_backend="truncnorm-package",
+        )
+
+        self.assertAlmostEqual(default_fit["sigma2"], expected_sigma2, places=12)
+        self.assertEqual(default_fit["sigma2_source"], "estimated")
+        self.assertEqual(explicit_fit["sigma2_source"], "provided")
+        self.assertLess(abs(default_fit["log_BF"] - explicit_fit["log_BF"]), 1.0e-3)
 
     def test_grid_aggregation_matches_r_fixture(self):
         for spec_name in SPEC_NAMES:

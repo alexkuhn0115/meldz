@@ -923,8 +923,8 @@ def fit_linedet_grid(
     hyperparams,
     zeta_grid,
     delta_grid,
-    sigma2,
-    zeta_resolution,
+    sigma2=None,
+    zeta_resolution=0.001,
     cov_case=1,
     eta_moment_backend="auto",
     cred_mass=0.9986501,
@@ -933,6 +933,13 @@ def fit_linedet_grid(
     mvn_cdf_options=None,
     blas_threads=None,
 ):
+    if sigma2 is None:
+        sigma2 = estimate_sigma2(y, hyperparams, cov_case=cov_case)
+        sigma2_source = "estimated"
+    else:
+        sigma2 = float(sigma2)
+        sigma2_source = "provided"
+
     zeta_grid = np.asarray(zeta_grid, dtype=float)
     delta_grid = np.asarray(delta_grid, dtype=float)
     param_grid = pd.DataFrame(
@@ -1014,6 +1021,7 @@ def fit_linedet_grid(
         "param_grid": evaluated,
         "null_model": null_model,
         "sigma2": sigma2,
+        "sigma2_source": sigma2_source,
     }
 
 
