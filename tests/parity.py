@@ -67,7 +67,9 @@ from experiments.sampler_comparisons.run_dynesty_partitioned_explicit_eta import
 from scripts.benchmark_parallel_grid import build_sample_grid
 
 
-FIXTURE_ROOT = ROOT / "fixtures" / "parity"
+VALIDATION_FIXTURE_ROOT = ROOT / "validation" / "parity" / "fixtures"
+LEGACY_FIXTURE_ROOT = ROOT / "fixtures" / "parity"
+FIXTURE_ROOT = VALIDATION_FIXTURE_ROOT
 SPEC_NAMES = ["spec_00004", "spec_00033", "spec_02263"]
 
 
@@ -90,6 +92,13 @@ class StructuralParityTests(unittest.TestCase):
                 self.assertTrue((FIXTURE_ROOT / spec_name / "summary.csv").exists())
                 self.assertTrue((FIXTURE_ROOT / spec_name / "data.csv").exists())
                 self.assertTrue((FIXTURE_ROOT / spec_name / "param_grid.csv").exists())
+
+    def test_validation_fixture_root_is_canonical(self):
+        self.assertEqual(FIXTURE_ROOT, VALIDATION_FIXTURE_ROOT)
+        self.assertTrue(
+            (VALIDATION_FIXTURE_ROOT / "summary_all.csv").exists(),
+            "R parity fixtures should live under validation/parity/fixtures",
+        )
 
     def test_package_public_api_exports_stable_entry_points(self):
         import meldz

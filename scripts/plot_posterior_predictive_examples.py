@@ -34,7 +34,7 @@ def parse_args():
     parser.add_argument(
         "--fixture-root",
         type=Path,
-        default=ROOT / "fixtures" / "parity",
+        default=ROOT / "validation" / "parity" / "fixtures",
     )
     parser.add_argument("--spectra", nargs="+", default=DEFAULT_SPECTRA)
     parser.add_argument("--n-draws", type=int, default=5000)

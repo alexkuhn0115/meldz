@@ -25,7 +25,7 @@ from meldz.model import (
 from scripts.run_reproducible_examples import write_posterior_plot
 
 
-FIXTURE_ROOT = ROOT / "fixtures" / "parity"
+FIXTURE_ROOT = ROOT / "validation" / "parity" / "fixtures"
 SPEC_NAMES = ["spec_00004", "spec_00033", "spec_02263"]
 DELTA_GRID = np.array([1.0, 1.5, 2.0, 2.5, 3.0])
 

@@ -27,7 +27,7 @@ def parse_args():
     parser.add_argument(
         "--fixture-root",
         type=Path,
-        default=ROOT / "fixtures" / "parity",
+        default=ROOT / "validation" / "parity" / "fixtures",
     )
     parser.add_argument("--spectrum", default="spec_00004")
     parser.add_argument("--n-jobs", type=int, default=4)
