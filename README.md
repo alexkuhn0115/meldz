@@ -2,13 +2,20 @@
 
 Bayesian Multiple Emission Line Detection and Redshift Estimation.
 
-`meldz` is a Python implementation of the emission-line detection model used in
-the manuscript code. The stable package focuses on the R-parity implementation:
-grid evaluation over redshift and line width with the line-intensity parameters
-marginalized analytically under the joint truncated-normal prior.
+`meldz` is a Python package for Bayesian redshift estimation and multiple
+emission-line detection in JWST spectra. The current implementation focuses on
+the manuscript model: grid
+evaluation over redshift and line width with the line-intensity parameters
+marginalized analytically under a joint truncated-normal prior.
 
 The Python package name is `meldz` to avoid conflicts with existing Python
 packages named `meld` while keeping the project name MELDz.
+
+## Documentation
+
+- `docs/jwst_workflow.md`: current JWST-oriented fitting workflow.
+- `docs/validation.md`: R parity fixtures and reproducibility checks.
+- `docs/experiments.md`: sampler-comparison and model-extension scripts.
 
 ## Install
 
@@ -51,15 +58,15 @@ The lower-level R-parity API is also exported from `meldz`, including
 `fit_linedet_grid`, `estimate_sigma2`, `load_hyperparams_from_fixture`, and
 posterior predictive helpers.
 
-## Reproducibility Fixtures
+## Validation Fixtures
 
-The repository includes frozen fixtures for three spectra from the R
+The repository includes frozen validation fixtures for three spectra from the R
 reproducible example:
 
 ```text
-fixtures/parity/spec_00004
-fixtures/parity/spec_00033
-fixtures/parity/spec_02263
+validation/parity/fixtures/spec_00004
+validation/parity/fixtures/spec_00033
+validation/parity/fixtures/spec_02263
 ```
 
 These allow the Python implementation to test itself without requiring R to be
@@ -86,33 +93,19 @@ python3 scripts/run_reproducible_examples.py \
 
 Use `--n-jobs 8 --blas-threads 1` for a parallel grid run on an 8-core machine.
 
-## Stable Code Versus Experiments
+For more detail, see `docs/validation.md`.
 
-Stable R-parity code lives in:
+## Experiments
 
-```text
-meldz/
-scripts/run_reproducible_examples.py
-scripts/plot_posterior_predictive_examples.py
-scripts/plot_redshift_marginals.py
-tests/
-```
-
-Exploratory sampler comparisons and extensions beyond the current R
-implementation live under:
-
-```text
-experiments/sampler_comparisons/
-```
-
+Exploratory sampler comparisons and model extensions live under `experiments/`.
 Those scripts are useful for methodological comparisons with dynesty, SMC, and
-future Julia/Pigeons experiments, but they are not part of the stable public API.
+future Julia/Pigeons work, but they are not part of the stable public API. See
+`docs/experiments.md`.
 
 ## Notes On New Spectra
 
 The current public API expects the same ingredients as the manuscript model:
 observed flux values, wavelength/hyperparameter metadata, lab-frame line
 definitions, line priors, missing detector intervals, and grid choices for
-redshift and line width. The included fixtures show the expected flat CSV
-structure used by the parity harness. A more polished data-loading interface
-for new spectra is planned after the parity package is stabilized.
+redshift and line width. See `docs/jwst_workflow.md` for the current
+JWST-oriented workflow and limitations.
