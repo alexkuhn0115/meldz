@@ -77,6 +77,7 @@ MELDz includes small matplotlib helpers for common visual checks:
 
 ```python
 fig, ax = meldz.plot_spectrum(data)
+fig, ax = meldz.plot_fitted_spectrum(data, result, hyperparams)
 fig, ax = meldz.plot_redshift_posterior(result["zeta_posterior"])
 ```
 
@@ -97,6 +98,11 @@ python3 -m pip install -e ".[plots]"
 `plot_spectrum` uses `wavelength`, `flux`, and either `err` or `error` columns
 by default. The dotted grey curves show plus/minus two reported standard errors
 around the observed flux values.
+
+`plot_fitted_spectrum` overlays the posterior mean background and constrained
+line fit at the marginal MAP redshift. Line amplitudes use the constrained
+posterior mean conditional on the displayed redshift and fitted line width, not
+the unconstrained least-squares values.
 
 ## Current Limitations
 

@@ -988,6 +988,10 @@ def fit_linedet_grid(
         null_model=null_model,
         sigma2=sigma2,
     )
+    eta_fit, eta_fit_backend = truncated_eta_mean_from_alt_result(
+        fit_point,
+        eta_moment_backend=eta_moment_backend,
+    )
     background = compute_background_posterior(hyperparams, null_model)
     eta_summary = estimate_eta_at_zeta(
         y,
@@ -1013,6 +1017,8 @@ def fit_linedet_grid(
         "beta_hat": background["beta_hat"],
         "beta_var": background["beta_var"],
         "eta_hat": eta_summary["eta_hat"],
+        "eta_fit": eta_fit,
+        "eta_fit_moment_backend": eta_fit_backend,
         "eta_means_by_delta": eta_summary["eta_means_by_delta"],
         "eta_moment_backend": eta_summary["eta_moment_backend"],
         "eta_ls": fit_point["eta_ls"],

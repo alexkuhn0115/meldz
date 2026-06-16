@@ -72,6 +72,7 @@ Basic matplotlib helpers are exported for immediate visual checks:
 
 ```python
 fig, ax = meldz.plot_spectrum(data)
+fig, ax = meldz.plot_fitted_spectrum(data, result, hyperparams)
 fig, ax = meldz.plot_redshift_posterior(result["zeta_posterior"])
 fig, ax = meldz.plot_posterior_predictive(predictive_summary)
 ```

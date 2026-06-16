@@ -21,6 +21,7 @@ from meldz.model import (
     truncated_mvn_mean,
 )
 from meldz.plotting import (
+    plot_fitted_spectrum,
     plot_posterior_predictive,
     plot_redshift_posterior,
     plot_spectrum,
@@ -44,6 +45,7 @@ __all__ = [
     "hpd_grid_multimodal",
     "load_hyperparams_from_fixture",
     "make_alt_context",
+    "plot_fitted_spectrum",
     "plot_posterior_predictive",
     "plot_redshift_posterior",
     "plot_spectrum",

@@ -3,6 +3,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from meldz.model import compute_phi_matrix, get_active
+
 
 def _get_pyplot():
     import matplotlib.pyplot as plt
@@ -165,4 +167,70 @@ def plot_posterior_predictive(
     ax.grid(True, which="major", color="#e6e6e6", linewidth=1.0)
     ax.grid(True, which="minor", color="#eeeeee", linewidth=0.7)
     ax.minorticks_on()
+    return fig, ax
+
+
+def plot_fitted_spectrum(
+    data,
+    fit_result,
+    hyperparams,
+    wavelength_col="wavelength",
+    flux_col="flux",
+    error_col=None,
+    show_line_labels=True,
+    ax=None,
+):
+    fig, ax = plot_spectrum(
+        data,
+        wavelength_col=wavelength_col,
+        flux_col=flux_col,
+        error_col=error_col,
+        ax=ax,
+    )
+
+    frame = _as_frame(data).sort_values(wavelength_col)
+    x = frame[wavelength_col].to_numpy(float)
+    zeta = float(fit_result["zeta_hat"])
+    delta = float(fit_result["delta_hat"])
+    eta = np.asarray(fit_result["eta_fit"], dtype=float)
+
+    null_model = fit_result["null_model"]
+    background = (
+        float(fit_result["alpha_hat"])
+        + null_model["X_perp"] @ np.asarray(fit_result["beta_hat"], dtype=float)
+    )
+    W = fit_result.get("W")
+    if W is None:
+        W = null_model["M_X_perp"] @ null_model["M_ones"] @ compute_phi_matrix(zeta, delta, hyperparams)
+    W = np.asarray(W, dtype=float)
+    total = background + W @ eta
+
+    segments = _contiguous_segments(x, gap_factor=5.0)
+    for idx in segments:
+        x_bg, y_bg = _binned_step_xy(x[idx], background[idx])
+        x_total, y_total = _binned_step_xy(x[idx], total[idx])
+        ax.plot(x_bg, y_bg, color="0.45", linewidth=1.2, label="_background")
+        ax.plot(x_total, y_total, color="blue", linewidth=1.7, label="_fit")
+
+    active_obj = get_active(hyperparams.lambdas, np.array([zeta]), hyperparams)
+    active = active_obj["active"].ravel().astype(bool)
+    shifts = active_obj["shift"].ravel()
+    ymax = float(np.nanmax([np.max(frame[flux_col].to_numpy(float)), np.max(total)]))
+    ymin = float(np.nanmin([np.min(frame[flux_col].to_numpy(float)), np.min(total)]))
+    label_y = ymax + 0.05 * max(1.0, ymax - ymin)
+    for shift, label in zip(shifts[active], np.asarray(hyperparams.lines, dtype=object)[active]):
+        ax.axvline(shift, color="0.35", linestyle="--", linewidth=0.8, alpha=0.6)
+        if show_line_labels:
+            ax.text(
+                shift,
+                label_y,
+                str(label),
+                rotation=90,
+                ha="center",
+                va="bottom",
+                fontsize=8,
+                color="0.25",
+            )
+
+    ax.set_ylim(top=max(ax.get_ylim()[1], label_y + 0.05 * max(1.0, ymax - ymin)))
     return fig, ax

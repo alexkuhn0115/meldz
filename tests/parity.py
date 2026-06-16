@@ -120,6 +120,7 @@ class StructuralParityTests(unittest.TestCase):
             "hpd_grid_multimodal",
             "load_hyperparams_from_fixture",
             "make_alt_context",
+            "plot_fitted_spectrum",
             "plot_posterior_predictive",
             "plot_redshift_posterior",
             "plot_spectrum",
@@ -280,6 +281,27 @@ class StructuralParityTests(unittest.TestCase):
         self.assertEqual(default_fit["sigma2_source"], "estimated")
         self.assertEqual(explicit_fit["sigma2_source"], "provided")
         self.assertLess(abs(default_fit["log_BF"] - explicit_fit["log_BF"]), 1.0e-3)
+
+    def test_fit_returns_constrained_eta_for_fitted_spectrum(self):
+        spec_dir = FIXTURE_ROOT / "spec_00004"
+        hyperparams, _bg_basis = load_hyperparams_from_fixture(spec_dir)
+        y = pd.read_csv(spec_dir / "data.csv")["flux"].to_numpy(float)
+        summary = pd.read_csv(spec_dir / "summary.csv").iloc[0]
+        mode_grid = pd.read_csv(spec_dir / "mode_grid.csv")
+
+        fit = fit_linedet_grid(
+            y,
+            hyperparams,
+            zeta_grid=mode_grid["zeta"].drop_duplicates().to_numpy(float)[:3],
+            delta_grid=np.array([1.0, 1.5, 2.0]),
+            sigma2=float(summary["sigma2"]),
+            zeta_resolution=0.001,
+            eta_moment_backend="truncnorm-package",
+        )
+
+        self.assertIn("eta_fit", fit)
+        self.assertEqual(fit["eta_fit"].shape, fit["eta_ls"].shape)
+        self.assertGreater(np.linalg.norm(fit["eta_fit"] - fit["eta_ls"]), 1.0e-6)
 
     def test_grid_aggregation_matches_r_fixture(self):
         for spec_name in SPEC_NAMES:
@@ -500,6 +522,37 @@ class StructuralParityTests(unittest.TestCase):
         plt.close(fig1)
         plt.close(fig2)
         plt.close(fig3)
+
+    def test_fitted_spectrum_plot_uses_constrained_fit_and_line_labels(self):
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        import meldz
+
+        spec_dir = FIXTURE_ROOT / "spec_00004"
+        hyperparams, _bg_basis = load_hyperparams_from_fixture(spec_dir)
+        data = pd.read_csv(spec_dir / "data.csv")
+        y = data["flux"].to_numpy(float)
+        summary = pd.read_csv(spec_dir / "summary.csv").iloc[0]
+        mode_grid = pd.read_csv(spec_dir / "mode_grid.csv")
+        fit = fit_linedet_grid(
+            y,
+            hyperparams,
+            zeta_grid=mode_grid["zeta"].drop_duplicates().to_numpy(float)[:3],
+            delta_grid=np.array([1.0, 1.5, 2.0]),
+            sigma2=float(summary["sigma2"]),
+            zeta_resolution=0.001,
+            eta_moment_backend="truncnorm-package",
+        )
+
+        fig, ax = meldz.plot_fitted_spectrum(data, fit, hyperparams)
+
+        self.assertGreaterEqual(len(ax.lines), 5)
+        self.assertGreater(len(ax.texts), 0)
+        self.assertEqual(ax.get_xlabel(), "Observed wavelength (um)")
+        self.assertEqual(ax.get_ylabel(), "Flux")
+        plt.close(fig)
 
     def test_redshift_marginal_plot_input_matches_r_fixture(self):
         posterior = pd.read_csv(ROOT / "outputs" / "python_full_grid_all_examples_posterior.csv")
