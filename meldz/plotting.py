@@ -210,13 +210,16 @@ def plot_fitted_spectrum(
         ax.plot(x_total, y_total, color="blue", linewidth=1.7, label="_fit")
 
     active_obj = get_active(hyperparams.lambdas, np.array([zeta]), hyperparams)
+    active_star = active_obj["active_star"].ravel().astype(bool)
     active = active_obj["active"].ravel().astype(bool)
     shifts = active_obj["shift"].ravel()
     ymax = float(np.nanmax([np.max(frame[flux_col].to_numpy(float)), np.max(total)]))
     ymin = float(np.nanmin([np.min(frame[flux_col].to_numpy(float)), np.min(total)]))
     label_y = ymax + 0.05 * max(1.0, ymax - ymin)
-    for shift, label in zip(shifts[active], np.asarray(hyperparams.lines, dtype=object)[active]):
-        ax.axvline(shift, color="0.35", linestyle="--", linewidth=0.8, alpha=0.6)
+    labels = np.asarray(hyperparams.lines, dtype=object)
+    for shift, label, is_free_column in zip(shifts[active_star], labels[active_star], active[active_star]):
+        linestyle = "--" if is_free_column else ":"
+        ax.axvline(shift, color="0.35", linestyle=linestyle, linewidth=0.8, alpha=0.6)
         if show_line_labels:
             ax.text(
                 shift,
