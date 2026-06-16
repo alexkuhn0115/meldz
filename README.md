@@ -1,4 +1,4 @@
-# MELD
+# MELDz
 
 Bayesian Multiple Emission Line Detection and Redshift Estimation.
 
@@ -8,7 +8,7 @@ grid evaluation over redshift and line width with the line-intensity parameters
 marginalized analytically under the joint truncated-normal prior.
 
 The Python package name is `meldz` to avoid conflicts with existing Python
-packages named `meld` while keeping the project name MELD.
+packages named `meld` while keeping the project name MELDz.
 
 ## Install
 
