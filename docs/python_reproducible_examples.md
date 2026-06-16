@@ -1,9 +1,12 @@
 # Python Reproducible Examples
 
+This is a detailed validation note. For the shorter public-facing validation
+guide, see `docs/validation.md`.
+
 This note describes how to verify that the Python implementation reproduces the
 R reproducible examples from `alexkuhn0115/Bayesian-emission-line-detection-public`.
 It assumes the R fixtures have already been generated under
-`fixtures/parity`.
+`validation/parity/fixtures`.
 
 ## Environment
 
@@ -217,7 +220,7 @@ its redshift interval, and the script combines the conditional log evidences as
 
 ## Generate R Fixtures
 
-If `fixtures/parity` is missing or stale, regenerate it from the cloned
+If `validation/parity/fixtures` is missing or stale, regenerate it from the cloned
 R repository:
 
 ```bash
