@@ -77,6 +77,11 @@ fig, ax = meldz.plot_redshift_posterior(result["zeta_posterior"])
 fig, ax = meldz.plot_posterior_predictive(predictive_summary)
 ```
 
+`plot_spectrum` shows the reported-error envelope by default. `plot_fitted_spectrum`
+omits that envelope by default, groups close line labels, and keeps fixed-ratio
+companion markers visible; pass `show_errors=True` to include the reported-error
+curves on the fitted plot.
+
 If you installed into an environment without matplotlib, add the plotting
 extra:
 

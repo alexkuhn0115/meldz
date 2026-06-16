@@ -65,11 +65,14 @@ def plot_spectrum(
     flux_col="flux",
     error_col=None,
     error_scale=2.0,
+    show_errors=True,
     gap_factor=5.0,
     ax=None,
 ):
     frame = _as_frame(data).sort_values(wavelength_col)
-    err_col = _resolve_column(frame, ("err", "error", "flux_error"), error_col, "error")
+    err_col = None
+    if show_errors:
+        err_col = _resolve_column(frame, ("err", "error", "flux_error"), error_col, "error")
 
     plt = _get_pyplot()
     if ax is None:
@@ -79,18 +82,22 @@ def plot_spectrum(
 
     x = frame[wavelength_col].to_numpy(float)
     y = frame[flux_col].to_numpy(float)
-    err = frame[err_col].to_numpy(float)
-    upper = y + error_scale * err
-    lower = y - error_scale * err
+    upper = None
+    lower = None
+    if show_errors:
+        err = frame[err_col].to_numpy(float)
+        upper = y + error_scale * err
+        lower = y - error_scale * err
 
     segments = _contiguous_segments(x, gap_factor)
 
     for idx in segments:
-        x_upper, y_upper = _binned_step_xy(x[idx], upper[idx])
-        x_lower, y_lower = _binned_step_xy(x[idx], lower[idx])
+        if show_errors:
+            x_upper, y_upper = _binned_step_xy(x[idx], upper[idx])
+            x_lower, y_lower = _binned_step_xy(x[idx], lower[idx])
+            ax.plot(x_upper, y_upper, color="0.45", linestyle=(0, (1, 2)), linewidth=0.9)
+            ax.plot(x_lower, y_lower, color="0.45", linestyle=(0, (1, 2)), linewidth=0.9)
         x_flux, y_flux = _binned_step_xy(x[idx], y[idx])
-        ax.plot(x_upper, y_upper, color="0.45", linestyle=(0, (1, 2)), linewidth=0.9)
-        ax.plot(x_lower, y_lower, color="0.45", linestyle=(0, (1, 2)), linewidth=0.9)
         ax.plot(x_flux, y_flux, color="black", linewidth=1.3)
     ax.set_xlabel("Observed wavelength (um)")
     ax.set_ylabel("Flux")
@@ -177,7 +184,11 @@ def plot_fitted_spectrum(
     wavelength_col="wavelength",
     flux_col="flux",
     error_col=None,
+    show_errors=False,
     show_line_labels=True,
+    group_line_labels=True,
+    line_group_tol=0.02,
+    line_marker_color="#8c4b3f",
     ax=None,
 ):
     fig, ax = plot_spectrum(
@@ -185,6 +196,7 @@ def plot_fitted_spectrum(
         wavelength_col=wavelength_col,
         flux_col=flux_col,
         error_col=error_col,
+        show_errors=show_errors,
         ax=ax,
     )
 
@@ -216,24 +228,42 @@ def plot_fitted_spectrum(
     active_star = active_obj["active_star"].ravel().astype(bool)
     active = active_obj["active"].ravel().astype(bool)
     shifts = active_obj["shift"].ravel()
-    ymax = float(np.nanmax([np.max(frame[flux_col].to_numpy(float)), np.max(total)]))
-    ymin = float(np.nanmin([np.min(frame[flux_col].to_numpy(float)), np.min(total)]))
-    label_y = ymax + 0.05 * max(1.0, ymax - ymin)
     labels = np.asarray(hyperparams.lines, dtype=object)
-    for shift, label, is_free_column in zip(shifts[active_star], labels[active_star], active[active_star]):
+    marker_items = list(zip(shifts[active_star], labels[active_star], active[active_star]))
+    for shift, _label, is_free_column in marker_items:
         linestyle = "--" if is_free_column else ":"
-        ax.axvline(shift, color="0.35", linestyle=linestyle, linewidth=0.8, alpha=0.6)
-        if show_line_labels:
+        ax.axvline(shift, color=line_marker_color, linestyle=linestyle, linewidth=0.8, alpha=0.7)
+    if show_line_labels:
+        label_items = []
+        for shift, label, _is_free_column in marker_items:
+            label_items.append({"shifts": [float(shift)], "label": str(label)})
+        if group_line_labels:
+            label_items = []
+            for shift, label, _is_free_column in marker_items:
+                shift = float(shift)
+                label = str(label)
+                if (
+                    label_items
+                    and shift - label_items[-1]["shifts"][-1] <= line_group_tol
+                ):
+                    label_items[-1]["shifts"].append(shift)
+                    if label not in label_items[-1]["labels"]:
+                        label_items[-1]["labels"].append(label)
+                    label_items[-1]["label"] = "/".join(label_items[-1]["labels"])
+                else:
+                    label_items.append({"shifts": [shift], "labels": [label], "label": label})
+        for item in label_items:
+            shift = float(np.mean(item["shifts"]))
             ax.text(
                 shift,
-                label_y,
-                str(label),
+                0.98,
+                item["label"],
                 rotation=90,
                 ha="center",
-                va="bottom",
+                va="top",
                 fontsize=8,
-                color="0.25",
+                color=line_marker_color,
+                transform=ax.get_xaxis_transform(),
             )
 
-    ax.set_ylim(top=max(ax.get_ylim()[1], label_y + 0.05 * max(1.0, ymax - ymin)))
     return fig, ax

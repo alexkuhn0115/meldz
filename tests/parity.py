@@ -554,6 +554,38 @@ class StructuralParityTests(unittest.TestCase):
         self.assertEqual(ax.get_ylabel(), "Flux")
         plt.close(fig)
 
+    def test_fitted_spectrum_plot_hides_error_envelope_by_default(self):
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        import meldz
+
+        spec_dir = FIXTURE_ROOT / "spec_00004"
+        hyperparams, _bg_basis = load_hyperparams_from_fixture(spec_dir)
+        data = pd.read_csv(spec_dir / "data.csv")
+        y = data["flux"].to_numpy(float)
+        summary = pd.read_csv(spec_dir / "summary.csv").iloc[0]
+        mode_grid = pd.read_csv(spec_dir / "mode_grid.csv")
+        fit = fit_linedet_grid(
+            y,
+            hyperparams,
+            zeta_grid=mode_grid["zeta"].drop_duplicates().to_numpy(float)[:3],
+            delta_grid=np.array([1.0, 1.5, 2.0]),
+            sigma2=float(summary["sigma2"]),
+            zeta_resolution=0.001,
+            eta_moment_backend="truncnorm-package",
+        )
+
+        fig, ax = meldz.plot_fitted_spectrum(data, fit, hyperparams)
+        grey_error_lines = [
+            line for line in ax.lines
+            if line.get_color() == "0.45" and abs(line.get_linewidth() - 0.9) < 1.0e-12
+        ]
+
+        self.assertEqual(grey_error_lines, [])
+        plt.close(fig)
+
     def test_fitted_spectrum_plot_uses_projected_model_basis(self):
         import matplotlib
 
@@ -617,7 +649,38 @@ class StructuralParityTests(unittest.TestCase):
         fig, ax = meldz.plot_fitted_spectrum(data, fit, hyperparams)
         labels = [text.get_text() for text in ax.texts]
 
-        self.assertGreaterEqual(labels.count("OIII"), 2)
+        self.assertEqual(labels.count("OIII"), 1)
+        plt.close(fig)
+
+    def test_fitted_spectrum_plot_groups_close_line_labels(self):
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        import meldz
+
+        spec_dir = FIXTURE_ROOT / "spec_02263"
+        hyperparams, _bg_basis = load_hyperparams_from_fixture(spec_dir)
+        data = pd.read_csv(spec_dir / "data.csv")
+        y = data["flux"].to_numpy(float)
+        summary = pd.read_csv(spec_dir / "summary.csv").iloc[0]
+        mode_grid = pd.read_csv(spec_dir / "mode_grid.csv")
+        fit = fit_linedet_grid(
+            y,
+            hyperparams,
+            zeta_grid=mode_grid["zeta"].drop_duplicates().to_numpy(float)[:3],
+            delta_grid=np.array([1.0, 1.5]),
+            sigma2=float(summary["sigma2"]),
+            zeta_resolution=0.001,
+            eta_moment_backend="truncnorm-package",
+        )
+
+        fig, ax = meldz.plot_fitted_spectrum(data, fit, hyperparams)
+        labels = [text.get_text() for text in ax.texts]
+
+        self.assertIn("Halpha/NII", labels)
+        self.assertNotIn("Halpha", labels)
+        self.assertNotIn("NII", labels)
         plt.close(fig)
 
     def test_redshift_marginal_plot_input_matches_r_fixture(self):

@@ -102,7 +102,9 @@ around the observed flux values.
 `plot_fitted_spectrum` overlays the posterior mean background and constrained
 line fit at the marginal MAP redshift. Line amplitudes use the constrained
 posterior mean conditional on the displayed redshift and fitted line width, not
-the unconstrained least-squares values.
+the unconstrained least-squares values. By default, the fitted plot omits the
+reported-error envelope and groups nearby line labels; pass `show_errors=True`
+or `group_line_labels=False` to change those display choices.
 
 ## Current Limitations
 
