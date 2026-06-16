@@ -683,6 +683,40 @@ class StructuralParityTests(unittest.TestCase):
         self.assertNotIn("NII", labels)
         plt.close(fig)
 
+    def test_fitted_spectrum_plot_offsets_labels_left_of_full_height_markers(self):
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        import meldz
+
+        spec_dir = FIXTURE_ROOT / "spec_00033"
+        hyperparams, _bg_basis = load_hyperparams_from_fixture(spec_dir)
+        data = pd.read_csv(spec_dir / "data.csv")
+        y = data["flux"].to_numpy(float)
+        summary = pd.read_csv(spec_dir / "summary.csv").iloc[0]
+        mode_grid = pd.read_csv(spec_dir / "mode_grid.csv")
+        fit = fit_linedet_grid(
+            y,
+            hyperparams,
+            zeta_grid=mode_grid["zeta"].drop_duplicates().to_numpy(float)[:3],
+            delta_grid=np.array([1.0, 1.5]),
+            sigma2=float(summary["sigma2"]),
+            zeta_resolution=0.001,
+            eta_moment_backend="truncnorm-package",
+        )
+
+        fig, ax = meldz.plot_fitted_spectrum(data, fit, hyperparams)
+        marker_lines = [
+            line for line in ax.lines
+            if line.get_color() == "#8c4b3f"
+        ]
+
+        self.assertGreater(len(marker_lines), 0)
+        self.assertTrue(all(float(np.max(line.get_ydata())) == 1.0 for line in marker_lines))
+        self.assertTrue(all(text.get_ha() == "right" for text in ax.texts))
+        plt.close(fig)
+
     def test_redshift_marginal_plot_input_matches_r_fixture(self):
         posterior = pd.read_csv(ROOT / "outputs" / "python_full_grid_all_examples_posterior.csv")
         got = prepare_redshift_marginals(posterior)

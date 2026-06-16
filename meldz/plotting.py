@@ -189,6 +189,7 @@ def plot_fitted_spectrum(
     group_line_labels=True,
     line_group_tol=0.02,
     line_marker_color="#8c4b3f",
+    label_offset_points=0.25,
     ax=None,
 ):
     fig, ax = plot_spectrum(
@@ -232,7 +233,13 @@ def plot_fitted_spectrum(
     marker_items = list(zip(shifts[active_star], labels[active_star], active[active_star]))
     for shift, _label, is_free_column in marker_items:
         linestyle = "--" if is_free_column else ":"
-        ax.axvline(shift, color=line_marker_color, linestyle=linestyle, linewidth=0.8, alpha=0.7)
+        ax.axvline(
+            shift,
+            color=line_marker_color,
+            linestyle=linestyle,
+            linewidth=0.8,
+            alpha=0.7,
+        )
     if show_line_labels:
         label_items = []
         for shift, label, _is_free_column in marker_items:
@@ -253,17 +260,18 @@ def plot_fitted_spectrum(
                 else:
                     label_items.append({"shifts": [shift], "labels": [label], "label": label})
         for item in label_items:
-            shift = float(np.mean(item["shifts"]))
-            ax.text(
-                shift,
-                0.98,
+            shift = float(np.min(item["shifts"]))
+            ax.annotate(
                 item["label"],
+                xy=(shift, 0.98),
+                xycoords=ax.get_xaxis_transform(),
+                xytext=(-label_offset_points, 0),
+                textcoords="offset points",
                 rotation=90,
-                ha="center",
+                ha="right",
                 va="top",
-                fontsize=8,
+                fontsize=7,
                 color=line_marker_color,
-                transform=ax.get_xaxis_transform(),
             )
 
     return fig, ax
