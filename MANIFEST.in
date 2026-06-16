@@ -1,0 +1,3 @@
+recursive-include fixtures/parity *.csv *.rds
+recursive-include docs *.md
+include environment.yml

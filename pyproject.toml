@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "meldz"
+version = "0.1.0"
+description = "MELD: Bayesian multiple emission-line detection and redshift estimation"
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [
+  { name = "Alex Kuhn" }
+]
+license = { text = "MIT" }
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Science/Research",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Topic :: Scientific/Engineering :: Astronomy",
+]
+dependencies = [
+  "numpy",
+  "pandas",
+  "scipy",
+  "patsy",
+  "truncnorm==0.0.2",
+  "threadpoolctl",
+]
+
+[project.optional-dependencies]
+plots = ["matplotlib"]
+parallel = ["joblib"]
+experiments = ["dynesty", "joblib", "matplotlib"]
+r = ["rpy2==3.5.17"]
+dev = ["joblib", "matplotlib"]
+
+[tool.setuptools]
+packages = ["meldz"]

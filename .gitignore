@@ -1,0 +1,28 @@
+.DS_Store
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local environments and build outputs
+.venv/
+venv/
+build/
+dist/
+*.egg-info/
+
+# Generated analysis outputs
+outputs/
+
+# Local cloned/reference repositories and toy experiments
+work/
+
+# Optional isolated worktrees
+.worktrees/
+worktrees/
+
+# Local agent planning artifacts
+docs/superpowers/

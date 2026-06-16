@@ -1,0 +1,1133 @@
+from dataclasses import dataclass
+from concurrent.futures import ProcessPoolExecutor
+
+import numpy as np
+import pandas as pd
+from patsy import dmatrix
+from scipy.linalg import cho_factor, cho_solve
+from scipy.optimize import minimize
+from scipy.special import logsumexp
+from scipy.stats import beta, multivariate_normal, norm
+
+
+R_MVN_CDF_OPTIONS = {"maxpts": 25000, "abseps": 1.0e-3, "releps": 0.0}
+STRICT_MVN_CDF_OPTIONS = {"maxpts": 1000000, "abseps": 1.0e-10, "releps": 1.0e-10}
+_WORKER_THREADPOOL_LIMIT = None
+
+
+@dataclass(frozen=True)
+class Hyperparams:
+    lambdas: np.ndarray
+    err: np.ndarray
+    lab: np.ndarray
+    lines: list[str]
+    eta_fac: np.ndarray
+    lab_free_ind: np.ndarray
+    lab_fix_ind: np.ndarray
+    n_bases: int
+    degree: int
+    zmin: float
+    zmax: float
+    lower: float
+    upper: float
+    missing_intervals: np.ndarray
+    a0: float
+    b0: float
+    a1: float
+    b1: float
+    a4: float
+    b4: float
+    a2_vec: np.ndarray
+    b2_vec: np.ndarray
+
+
+def lab_to_shift(lab, z):
+    return (1.0 + z) * np.asarray(lab, dtype=float)
+
+
+def load_hyperparams_from_fixture(spec_dir):
+    spec_dir = str(spec_dir)
+    data = pd.read_csv(f"{spec_dir}/data.csv")
+    lab_lines = pd.read_csv(f"{spec_dir}/lab_lines.csv")
+    line_priors = pd.read_csv(f"{spec_dir}/line_priors.csv")
+    scalars = pd.read_csv(f"{spec_dir}/hyperparams_scalars.csv").iloc[0]
+    missing = pd.read_csv(f"{spec_dir}/missing_intervals.csv")
+    bg_basis = pd.read_csv(f"{spec_dir}/bg_basis.csv").to_numpy()
+
+    return Hyperparams(
+        lambdas=data["wavelength"].to_numpy(float),
+        err=data["error"].to_numpy(float),
+        lab=lab_lines["lab_wavelength"].to_numpy(float),
+        lines=lab_lines["line_name"].astype(str).tolist(),
+        eta_fac=lab_lines["eta_fac"].to_numpy(float),
+        lab_free_ind=np.where(lab_lines["is_free"].to_numpy(bool))[0] + 1,
+        lab_fix_ind=np.where(lab_lines["is_fixed"].to_numpy(bool))[0] + 1,
+        n_bases=int(scalars["n_bases"]),
+        degree=int(scalars["degree"]),
+        zmin=float(scalars["zmin"]),
+        zmax=float(scalars["zmax"]),
+        lower=float(scalars["l"]),
+        upper=float(scalars["u"]),
+        missing_intervals=missing[["lower", "upper"]].to_numpy(float),
+        a0=float(scalars["a0"]),
+        b0=float(scalars["b0"]),
+        a1=float(scalars["a1"]),
+        b1=float(scalars["b1"]),
+        a4=float(scalars["a4"]),
+        b4=float(scalars["b4"]),
+        a2_vec=line_priors["a2"].to_numpy(float),
+        b2_vec=line_priors["b2"].to_numpy(float),
+    ), bg_basis
+
+
+def get_active(lambdas, z_grid, hyperparams):
+    shift = np.vstack([lab_to_shift(hyperparams.lab, z) for z in np.asarray(z_grid)])
+    active_star = (
+        (hyperparams.lower <= shift)
+        & (shift <= hyperparams.upper)
+    )
+    for low, high in hyperparams.missing_intervals:
+        active_star &= ~((shift > low) & (shift <= high))
+    active_star = active_star.astype(int)
+
+    eta_fac_index = np.where(hyperparams.eta_fac != 0)[0]
+    active_fac = np.ones_like(active_star)
+    for i in range(len(z_grid)):
+        active_star_indices = set(np.where(active_star[i] == 1)[0] + 1)
+        for curr0 in eta_fac_index:
+            curr = curr0 + 1
+            if {curr - 1, curr}.issubset(active_star_indices):
+                active_fac[i, curr0] = 0
+
+    active = active_star * active_fac
+    return {
+        "shift": shift,
+        "active_star": active_star,
+        "active_fac": active_fac,
+        "active": active,
+    }
+
+
+def remove_redundant_unit_rows(matrix, tol=1.0e-12):
+    keep = np.ones(matrix.shape[0], dtype=bool)
+    for j in range(matrix.shape[1]):
+        nonzero_counts = np.sum(np.abs(matrix) > tol, axis=1)
+        unit_rows = np.where(
+            (nonzero_counts == 1)
+            & (np.abs(matrix[:, j] - 1.0) < tol)
+        )[0]
+        for unit_row in unit_rows:
+            other_rows = [i for i in range(matrix.shape[0]) if i != unit_row]
+            for i in other_rows:
+                has_extra = (
+                    abs(matrix[i, j] - 1.0) < tol
+                    and np.sum(np.abs(np.delete(matrix[i], j)) > tol) > 0
+                )
+                if has_extra:
+                    keep[unit_row] = False
+    return matrix[keep]
+
+
+def get_constraints(active_idx):
+    active_idx = np.asarray(active_idx, dtype=int)
+    m = active_idx.size
+    D = np.eye(m)
+
+    if {3, 4}.issubset(set(active_idx)):
+        row = np.zeros(m)
+        row[np.where(active_idx == 4)[0][0]] = 1.0
+        row[np.where(active_idx == 3)[0][0]] = -2.173913
+        D = np.vstack([D, row])
+
+    if {4, 7}.issubset(set(active_idx)):
+        row = np.zeros(m)
+        row[np.where(active_idx == 7)[0][0]] = 1.0
+        row[np.where(active_idx == 4)[0][0]] = -2.86
+        D = np.vstack([D, row])
+
+    D = remove_redundant_unit_rows(D)
+    d = np.zeros(D.shape[0])
+    return D, d
+
+
+def make_background_basis(lambdas, n_bases, degree):
+    lambdas = np.asarray(lambdas, dtype=float)
+    n_internal_knots = n_bases - degree - 1
+    probs = np.linspace(0.0, 1.0, n_internal_knots + 2)[1:-1]
+    knots = np.quantile(lambdas, probs)
+    knot_text = ", ".join(repr(float(k)) for k in knots)
+    formula = (
+        f"bs(x, knots=({knot_text}), degree={degree}, "
+        "include_intercept=False) - 1"
+    )
+    return np.asarray(
+        dmatrix(formula, {"x": lambdas}, return_type="dataframe")
+    )
+
+
+def normal_pdf(x, mean, sd):
+    return np.exp(-0.5 * ((x - mean) / sd) ** 2) / (sd * np.sqrt(2.0 * np.pi))
+
+
+def compute_phi_matrix(zeta, delta, hyperparams):
+    active_obj = get_active(hyperparams.lambdas, np.array([zeta]), hyperparams)
+    active_star = active_obj["active_star"].ravel()
+    active_fac = active_obj["active_fac"].ravel()
+    active_star_inds = np.where(active_star == 1)[0] + 1
+    if active_star_inds.size == 0:
+        return np.zeros((hyperparams.lambdas.size, 0))
+
+    means = lab_to_shift(hyperparams.lab, zeta)
+    stdev = np.median(np.diff(hyperparams.lambdas)) * delta
+    phi_full = normal_pdf(
+        hyperparams.lambdas[:, None],
+        means[None, :],
+        stdev,
+    )
+
+    n_lines = hyperparams.lab.size
+    A = np.zeros((n_lines, n_lines))
+    A[active_star_inds - 1, active_star_inds - 1] = 1.0
+
+    fixed_ind = np.where(active_fac != 1)[0] + 1
+    for fixed in fixed_ind:
+        A[fixed - 1, fixed - 1] = hyperparams.eta_fac[fixed - 1]
+        A[fixed - 1, fixed - 2] = 1.0
+
+    keep_rows = np.where(active_star == 1)[0] + 1
+    exclude = set(fixed_ind - 1)
+    keep_rows_filtered = np.array([r for r in keep_rows if r not in exclude])
+    A = A[keep_rows_filtered - 1, :]
+    A = A[:, np.sum(A, axis=0) != 0]
+
+    phi = phi_full[:, active_star == 1]
+    return phi @ A.T
+
+
+def covariance_diag(hyperparams, sigma2, cov_case):
+    if cov_case == 1:
+        return sigma2 + hyperparams.err**2
+    if cov_case == 2:
+        return sigma2 * hyperparams.err**2
+    if cov_case == 3:
+        return np.full(hyperparams.err.size, sigma2)
+    if cov_case == 4:
+        return hyperparams.err**2
+    raise ValueError(f"unsupported cov_case: {cov_case}")
+
+
+def compute_null_model(y, hyperparams, sigma2, cov_case):
+    y = np.asarray(y, dtype=float)
+    C_diag = covariance_diag(hyperparams, sigma2, cov_case)
+    C_inv_diag = 1.0 / C_diag
+    n = y.size
+    ones = np.ones((n, 1))
+    X = make_background_basis(
+        hyperparams.lambdas,
+        hyperparams.n_bases,
+        hyperparams.degree,
+    )
+
+    denom = float((ones.T @ (C_inv_diag[:, None] * ones)).item())
+    P_ones = ones @ (ones.T * C_inv_diag) / denom
+    M_ones = np.eye(n) - P_ones
+    X_perp = M_ones @ X
+
+    Xt_Cinv_X = X_perp.T @ (C_inv_diag[:, None] * X_perp)
+    P_X_perp = X_perp @ np.linalg.solve(
+        Xt_Cinv_X,
+        X_perp.T * C_inv_diag,
+    )
+    M_X_perp = np.eye(n) - P_X_perp
+
+    Sigma0 = (
+        hyperparams.b0**2 * (ones @ ones.T)
+        + hyperparams.b1**2 * (X_perp @ X_perp.T)
+        + np.diag(C_diag)
+    )
+    resid = y - hyperparams.a0 * ones.ravel()
+    c, lower = cho_factor(Sigma0, lower=False, check_finite=False)
+    solved = cho_solve((c, lower), resid, check_finite=False)
+    logdet = 2.0 * np.sum(np.log(np.diag(c)))
+    log_evidence_null = (
+        -0.5 * n * np.log(2.0 * np.pi)
+        - 0.5 * logdet
+        - 0.5 * float(resid @ solved)
+    )
+
+    alpha_ls = float(((ones.T @ (C_inv_diag * y)) / denom).item())
+    beta_ls = np.linalg.solve(
+        Xt_Cinv_X,
+        X_perp.T @ (C_inv_diag * (y - alpha_ls)),
+    )
+
+    return {
+        "n": n,
+        "C_diag": C_diag,
+        "C_inv_diag": C_inv_diag,
+        "ones": ones,
+        "M_ones": M_ones,
+        "X_perp": X_perp,
+        "M_X_perp": M_X_perp,
+        "alpha_ls": alpha_ls,
+        "beta_ls": beta_ls,
+        "log_evidence_null": float(log_evidence_null),
+    }
+
+
+def compute_background_posterior(hyperparams, null_model):
+    ones = null_model["ones"]
+    C_inv_diag = null_model["C_inv_diag"]
+    X_perp = null_model["X_perp"]
+
+    ones_Cinv_ones = float((ones.T @ (C_inv_diag[:, None] * ones)).item())
+    alpha_var = float(1.0 / (ones_Cinv_ones + 1.0 / hyperparams.b0**2))
+    alpha_hat = float(
+        alpha_var
+        * (
+            ones_Cinv_ones * null_model["alpha_ls"]
+            + hyperparams.a0 / hyperparams.b0**2
+        )
+    )
+
+    Xt_Cinv_X = X_perp.T @ (C_inv_diag[:, None] * X_perp)
+    beta_var = np.linalg.inv(
+        Xt_Cinv_X + np.eye(X_perp.shape[1]) / hyperparams.b1**2
+    )
+    beta_hat = beta_var @ (Xt_Cinv_X @ null_model["beta_ls"])
+
+    return {
+        "alpha_hat": alpha_hat,
+        "alpha_var": alpha_var,
+        "beta_hat": beta_hat,
+        "beta_var": beta_var,
+    }
+
+
+def estimate_sigma2(y, hyperparams, cov_case=1):
+    if cov_case == 4:
+        return 1.0
+
+    y = np.asarray(y, dtype=float)
+    n = y.size
+    ones = np.ones((n, 1))
+    X = make_background_basis(
+        hyperparams.lambdas,
+        hyperparams.n_bases,
+        hyperparams.degree,
+    )
+
+    def neg_log_lik(par):
+        sigma2, zeta, delta = par
+        try:
+            C_diag = covariance_diag(hyperparams, sigma2, cov_case)
+            C_inv_diag = 1.0 / C_diag
+
+            denom = float((ones.T @ (C_inv_diag[:, None] * ones)).item())
+            P_ones = ones @ (ones.T * C_inv_diag) / denom
+            M_ones = np.eye(n) - P_ones
+            X_perp = M_ones @ X
+
+            Xt_Cinv_X = X_perp.T @ (C_inv_diag[:, None] * X_perp)
+            P_X_perp = X_perp @ np.linalg.solve(
+                Xt_Cinv_X,
+                X_perp.T * C_inv_diag,
+            )
+            M_X_perp = np.eye(n) - P_X_perp
+
+            alpha_ls = float(((ones.T @ (C_inv_diag * y)) / denom).item())
+            beta_ls = np.linalg.solve(
+                Xt_Cinv_X,
+                X_perp.T @ (C_inv_diag * (y - alpha_ls)),
+            )
+
+            W = compute_phi_matrix(zeta, delta, hyperparams)
+            W_orth = M_X_perp @ M_ones @ W
+            sqrtC = np.sqrt(C_inv_diag)
+            eta_ls_base = C_inv_diag * (y - alpha_ls - X_perp @ beta_ls)
+            WSigma = W_orth * sqrtC[:, None]
+            bSigma = eta_ls_base * sqrtC
+            A = WSigma.T @ WSigma
+            b = WSigma.T @ bSigma
+            eta_ls = np.linalg.solve(A, b)
+
+            m_ls = alpha_ls + X_perp @ beta_ls + W_orth @ eta_ls
+            log_det = np.sum(np.log(C_diag))
+            quad_form = np.sum((y - m_ls) ** 2 / C_diag)
+            return float(0.5 * (log_det + quad_form + n * np.log(2.0 * np.pi)))
+        except (ValueError, np.linalg.LinAlgError, FloatingPointError):
+            return 1.0e12
+
+    result = minimize(
+        neg_log_lik,
+        x0=np.array([1.0, 2.0, 2.0]),
+        method="L-BFGS-B",
+        bounds=[(0.2, None), (0.0, 4.0), (1.0, 3.0)],
+    )
+    return float(result.x[0])
+
+
+def mvn_upper_orthant_logprob(mean, cov, lower, options=None):
+    mean = np.asarray(mean, dtype=float)
+    cov = np.asarray(cov, dtype=float)
+    lower = np.asarray(lower, dtype=float)
+    if options is None:
+        options = STRICT_MVN_CDF_OPTIONS
+    upper = np.full(mean.size, np.inf)
+    prob = multivariate_normal.cdf(
+        upper,
+        mean=mean,
+        cov=cov,
+        allow_singular=False,
+        lower_limit=lower,
+        maxpts=options["maxpts"],
+        abseps=options["abseps"],
+        releps=options["releps"],
+    )
+    return float(np.log(max(prob, np.finfo(float).tiny)))
+
+
+def mvn_upper_orthant_mean(mean, cov, lower, rel_step=1.0e-4):
+    mean = np.asarray(mean, dtype=float)
+    cov = np.asarray(cov, dtype=float)
+    lower = np.asarray(lower, dtype=float)
+    grad = np.zeros(mean.size)
+    for i in range(mean.size):
+        step = rel_step * max(1.0, abs(mean[i]))
+        shift = np.zeros(mean.size)
+        shift[i] = step
+        logp_plus = mvn_upper_orthant_logprob(mean + shift, cov, lower)
+        logp_minus = mvn_upper_orthant_logprob(mean - shift, cov, lower)
+        grad[i] = (logp_plus - logp_minus) / (2.0 * step)
+    return mean + cov @ grad
+
+
+def mvn_upper_orthant_mean_analytic_gradient(mean, cov, lower):
+    mean = np.asarray(mean, dtype=float)
+    cov = np.asarray(cov, dtype=float)
+    lower = np.asarray(lower, dtype=float)
+    log_prob = mvn_upper_orthant_logprob(mean, cov, lower)
+    prob = max(np.exp(log_prob), np.finfo(float).tiny)
+
+    grad = np.zeros(mean.size)
+    for i in range(mean.size):
+        var_i = cov[i, i]
+        sd_i = np.sqrt(var_i)
+        boundary_density = norm.pdf(lower[i], loc=mean[i], scale=sd_i)
+        if mean.size == 1:
+            cond_prob = 1.0
+        else:
+            keep = np.array([j for j in range(mean.size) if j != i])
+            cov_keep_i = cov[keep, i]
+            cond_mean = mean[keep] + cov_keep_i / var_i * (lower[i] - mean[i])
+            cond_cov = cov[np.ix_(keep, keep)] - np.outer(cov_keep_i, cov_keep_i) / var_i
+            cond_prob = np.exp(
+                mvn_upper_orthant_logprob(cond_mean, cond_cov, lower[keep])
+            )
+        grad[i] = boundary_density * cond_prob / prob
+    return mean + cov @ grad
+
+
+def rpy2_tmvtnorm_upper_orthant_mean(mean, cov, lower):
+    try:
+        import rpy2.robjects as ro
+        from rpy2.robjects.packages import importr
+    except ImportError as exc:
+        raise RuntimeError("rpy2-tmvtnorm backend requires rpy2") from exc
+
+    try:
+        tmvtnorm = importr("tmvtnorm")
+    except Exception as exc:
+        raise RuntimeError("rpy2-tmvtnorm backend requires the R package tmvtnorm") from exc
+
+    mean = np.asarray(mean, dtype=float)
+    cov = np.asarray(cov, dtype=float)
+    lower = np.asarray(lower, dtype=float)
+    upper = np.full(mean.size, np.inf)
+    sigma = ro.r.matrix(
+        ro.FloatVector(cov.ravel(order="F")),
+        nrow=cov.shape[0],
+        ncol=cov.shape[1],
+    )
+    result = tmvtnorm.mtmvnorm(
+        mean=ro.FloatVector(mean),
+        sigma=sigma,
+        lower=ro.FloatVector(lower),
+        upper=ro.FloatVector(upper),
+    )
+    return np.asarray(result.rx2("tmean"), dtype=float)
+
+
+def truncnorm_package_upper_orthant_mean(mean, cov, lower):
+    try:
+        import truncnorm
+    except ImportError as exc:
+        raise RuntimeError("truncnorm-package backend requires the Python package truncnorm") from exc
+
+    moments = truncnorm.moments(
+        np.asarray(mean, dtype=float),
+        np.asarray(cov, dtype=float),
+        np.asarray(lower, dtype=float),
+        None,
+        1,
+    )
+    return np.asarray(moments[1], dtype=float)
+
+
+def truncated_mvn_mean(mean, cov, lower, backend="auto"):
+    if backend == "analytic-gradient":
+        return mvn_upper_orthant_mean_analytic_gradient(mean, cov, lower), "analytic-gradient"
+    if backend == "truncnorm-package":
+        return truncnorm_package_upper_orthant_mean(mean, cov, lower), "truncnorm-package"
+    if backend == "finite-difference":
+        return mvn_upper_orthant_mean(mean, cov, lower), "finite-difference"
+    if backend == "rpy2-tmvtnorm":
+        return rpy2_tmvtnorm_upper_orthant_mean(mean, cov, lower), "rpy2-tmvtnorm"
+    if backend == "auto":
+        for candidate in ("truncnorm-package", "rpy2-tmvtnorm", "analytic-gradient", "finite-difference"):
+            try:
+                return truncated_mvn_mean(mean, cov, lower, backend=candidate)
+            except RuntimeError:
+                continue
+    raise ValueError(
+        "eta moment backend must be 'auto', 'analytic-gradient', 'finite-difference', 'rpy2-tmvtnorm', or 'truncnorm-package'"
+    )
+
+
+def log_mvn_density(y, mean, cov):
+    y = np.asarray(y, dtype=float)
+    mean = np.asarray(mean, dtype=float)
+    c, lower = cho_factor(cov, lower=False, check_finite=False)
+    resid = y - mean
+    solved = cho_solve((c, lower), resid, check_finite=False)
+    logdet = 2.0 * np.sum(np.log(np.diag(c)))
+    return float(
+        -0.5 * y.size * np.log(2.0 * np.pi)
+        - 0.5 * logdet
+        - 0.5 * (resid @ solved)
+    )
+
+
+def make_alt_context(y, hyperparams, null_model, sigma2):
+    y = np.asarray(y, dtype=float)
+    ones = null_model["ones"]
+    C_diag = covariance_diag(hyperparams, sigma2, cov_case=1)
+    return {
+        "M_X_perp_times_M_ones": null_model["M_X_perp"] @ null_model["M_ones"],
+        "Sigma_star_base": (
+            hyperparams.b0**2 * (ones @ ones.T)
+            + hyperparams.b1**2 * (null_model["X_perp"] @ null_model["X_perp"].T)
+            + np.diag(C_diag)
+        ),
+        "eta_ls_base": null_model["C_inv_diag"] * (
+            y
+            - null_model["alpha_ls"]
+            - null_model["X_perp"] @ null_model["beta_ls"]
+        ),
+        "sqrtC": np.sqrt(null_model["C_inv_diag"]),
+    }
+
+
+def compute_alt_loge_point(
+    y,
+    hyperparams,
+    zeta,
+    delta,
+    null_model,
+    sigma2,
+    alt_context=None,
+    mvn_cdf_options=None,
+):
+    y = np.asarray(y, dtype=float)
+    if alt_context is None:
+        alt_context = make_alt_context(y, hyperparams, null_model, sigma2)
+    if mvn_cdf_options is None:
+        mvn_cdf_options = R_MVN_CDF_OPTIONS
+
+    W = compute_phi_matrix(zeta, delta, hyperparams)
+    W_orth = alt_context["M_X_perp_times_M_ones"] @ W
+    K = W_orth.shape[1]
+    if K == 0:
+        return {"loge": np.nan, "K": 0}
+
+    active_obj = get_active(hyperparams.lambdas, np.array([zeta]), hyperparams)
+    active = active_obj["active"].ravel()
+    active_idx = np.where(active == 1)[0] + 1
+    a2_active = hyperparams.a2_vec[active == 1]
+    b2_active = hyperparams.b2_vec[active == 1]
+    b2_sq = b2_active**2
+    b2_sq_inv = 1.0 / b2_sq
+
+    ones = null_model["ones"]
+    Sigma_star_base = alt_context["Sigma_star_base"]
+    mu_star = hyperparams.a0 * ones.ravel() + W_orth @ a2_active
+    Sigma_star = Sigma_star_base + (W_orth * b2_sq) @ W_orth.T
+    logp_star = log_mvn_density(y, mu_star, Sigma_star)
+
+    D, d = get_constraints(active_idx)
+    mean_prior = D @ a2_active
+    Sigma_prior = (D * b2_sq) @ D.T
+    log_prob_prior = mvn_upper_orthant_logprob(
+        mean_prior,
+        Sigma_prior,
+        d,
+        options=mvn_cdf_options,
+    )
+
+    sqrtC = alt_context["sqrtC"]
+    eta_ls_base = alt_context["eta_ls_base"]
+    WC = W_orth * sqrtC[:, None]
+    bC = eta_ls_base * sqrtC
+    A = WC.T @ WC
+    b = WC.T @ bC
+    eta_ls = np.linalg.solve(A, b)
+    Sigma_post = np.linalg.inv(A + np.diag(b2_sq_inv))
+    mean_post = Sigma_post @ (A @ eta_ls + b2_sq_inv * a2_active)
+
+    Dmean_post = D @ mean_post
+    DSigma_post = D @ Sigma_post @ D.T
+    log_prob_post = mvn_upper_orthant_logprob(
+        Dmean_post,
+        DSigma_post,
+        d,
+        options=mvn_cdf_options,
+    )
+    loge = logp_star + log_prob_post - log_prob_prior
+
+    return {
+        "loge": float(loge),
+        "logp_star": float(logp_star),
+        "log_prob_prior": float(log_prob_prior),
+        "log_prob_post": float(log_prob_post),
+        "K": K,
+        "W": W_orth,
+        "eta_ls": eta_ls,
+        "mean_post": mean_post,
+        "Sigma_post": Sigma_post,
+        "Dmean_post": Dmean_post,
+        "DSigma_post": DSigma_post,
+        "D": D,
+        "d": d,
+    }
+
+
+def summarize_param_grid(param_grid):
+    required = {"zeta", "delta", "log_joint"}
+    missing = required.difference(param_grid.columns)
+    if missing:
+        raise ValueError(f"param_grid is missing columns: {sorted(missing)}")
+
+    grid = param_grid[["zeta", "delta", "log_joint"]].copy()
+    grid["log_joint"] = grid["log_joint"].astype(float)
+    log_evidence_alt = float(logsumexp(grid["log_joint"].to_numpy()))
+
+    zeta_marg = (
+        grid.groupby("zeta", sort=True)["log_joint"]
+        .agg(lambda values: float(logsumexp(values.to_numpy(float))))
+        .reset_index(name="log_marginal")
+    )
+    zeta_marg["post_weight"] = np.exp(
+        zeta_marg["log_marginal"].to_numpy(float) - log_evidence_alt
+    )
+
+    weights = zeta_marg["post_weight"].to_numpy(float)
+    zetas = zeta_marg["zeta"].to_numpy(float)
+    zeta_hat = float(zetas[np.argmax(weights)])
+    zeta_post_mean = float(np.sum(zetas * weights))
+
+    return {
+        "log_evidence_alt": log_evidence_alt,
+        "zeta_hat": zeta_hat,
+        "zeta_post_mean": zeta_post_mean,
+        "zeta_posterior": zeta_marg[["zeta", "post_weight"]],
+    }
+
+
+def hpd_grid_multimodal(zeta, post_probs, cred_mass=0.95):
+    zeta = np.asarray(zeta, dtype=float)
+    post_probs = np.asarray(post_probs, dtype=float)
+    post_probs = post_probs / np.sum(post_probs)
+
+    order = np.argsort(-post_probs)
+    cumprob = np.cumsum(post_probs[order])
+    cutoff = int(np.argmax(cumprob >= cred_mass))
+    include = np.zeros(zeta.size, dtype=bool)
+    include[order[: cutoff + 1]] = True
+
+    rows = []
+    start = None
+    for i, value in enumerate(include):
+        if value and start is None:
+            start = i
+        at_end = i == include.size - 1
+        if start is not None and ((not value) or at_end):
+            end = i if value and at_end else i - 1
+            rows.append(
+                {
+                    "lower": float(zeta[start]),
+                    "upper": float(zeta[end]),
+                    "mass": float(np.sum(post_probs[start : end + 1])),
+                }
+            )
+            start = None
+    return pd.DataFrame(rows, columns=["lower", "upper", "mass"])
+
+
+def scaled_beta_logpdf(x, shape1, shape2, lower, upper):
+    x = np.asarray(x, dtype=float)
+    scaled = (x - lower) / (upper - lower)
+    return beta.logpdf(scaled, shape1, shape2) - np.log(upper - lower)
+
+
+def _evaluate_param_grid_rows_serial(
+    y,
+    hyperparams,
+    grid,
+    null_model,
+    sigma2,
+    zeta_resolution,
+    delta_prior_values,
+    alt_context,
+    mvn_cdf_options,
+):
+    grid = grid[["zeta", "delta"]].copy()
+    delta_prior_values = np.asarray(delta_prior_values, dtype=float)
+    log_delta_prior = -np.log(delta_prior_values.size)
+
+    rows = []
+    for row in grid.itertuples(index=False):
+        log_prior_zeta = float(
+            scaled_beta_logpdf(
+                row.zeta,
+                hyperparams.a4,
+                hyperparams.b4,
+                hyperparams.zmin,
+                hyperparams.zmax,
+            )
+        )
+        alt = compute_alt_loge_point(
+            y,
+            hyperparams,
+            zeta=float(row.zeta),
+            delta=float(row.delta),
+            null_model=null_model,
+            sigma2=sigma2,
+            alt_context=alt_context,
+            mvn_cdf_options=mvn_cdf_options,
+        )
+        loge = float(alt["loge"])
+        if not np.isfinite(loge):
+            log_joint = -np.inf
+        else:
+            log_joint = (
+                loge
+                + log_prior_zeta
+                + log_delta_prior
+                + np.log(zeta_resolution)
+            )
+        rows.append(
+            {
+                "zeta": float(row.zeta),
+                "delta": float(row.delta),
+                "loge": loge,
+                "log_prior_zeta": log_prior_zeta,
+                "log_prior_delta": log_delta_prior,
+                "log_joint": float(log_joint),
+            }
+        )
+
+    return pd.DataFrame(rows)
+
+
+def _evaluate_param_grid_rows_worker(args):
+    return _evaluate_param_grid_rows_serial(*args)
+
+
+def _init_worker_threadpool_limits(blas_threads):
+    global _WORKER_THREADPOOL_LIMIT
+    if blas_threads is None:
+        return
+    from threadpoolctl import threadpool_limits
+
+    _WORKER_THREADPOOL_LIMIT = threadpool_limits(limits=blas_threads)
+
+
+def evaluate_param_grid_rows(
+    y,
+    hyperparams,
+    grid,
+    null_model,
+    sigma2,
+    zeta_resolution,
+    delta_prior_values,
+    n_jobs=1,
+    chunk_size=None,
+    mvn_cdf_options=None,
+    blas_threads=None,
+):
+    grid = grid[["zeta", "delta"]].copy().reset_index(drop=True)
+    if mvn_cdf_options is None:
+        mvn_cdf_options = R_MVN_CDF_OPTIONS
+    alt_context = make_alt_context(y, hyperparams, null_model, sigma2)
+    if n_jobs == 1 or len(grid) == 0:
+        return _evaluate_param_grid_rows_serial(
+            y,
+            hyperparams,
+            grid,
+            null_model,
+            sigma2,
+            zeta_resolution,
+            delta_prior_values,
+            alt_context,
+            mvn_cdf_options,
+        )
+
+    if n_jobs < 1:
+        raise ValueError("n_jobs must be a positive integer")
+    if chunk_size is None:
+        chunk_size = max(1, int(np.ceil(len(grid) / n_jobs)))
+    if chunk_size < 1:
+        raise ValueError("chunk_size must be a positive integer")
+
+    chunks = [
+        grid.iloc[start : start + chunk_size].reset_index(drop=True)
+        for start in range(0, len(grid), chunk_size)
+    ]
+    worker_args = [
+        (
+            y,
+            hyperparams,
+            chunk,
+            null_model,
+            sigma2,
+            zeta_resolution,
+            delta_prior_values,
+            alt_context,
+            mvn_cdf_options,
+        )
+        for chunk in chunks
+    ]
+    executor_kwargs = {"max_workers": n_jobs}
+    if blas_threads is not None:
+        executor_kwargs["initializer"] = _init_worker_threadpool_limits
+        executor_kwargs["initargs"] = (blas_threads,)
+    with ProcessPoolExecutor(**executor_kwargs) as pool:
+        parts = list(pool.map(_evaluate_param_grid_rows_worker, worker_args))
+    return pd.concat(parts, ignore_index=True)
+
+
+def estimate_delta_at_zeta(
+    y,
+    hyperparams,
+    zeta,
+    delta_grid,
+    null_model,
+    sigma2,
+):
+    delta_grid = np.asarray(delta_grid, dtype=float)
+    loge_values = []
+    results = []
+    for delta in delta_grid:
+        result = compute_alt_loge_point(
+            y,
+            hyperparams,
+            zeta=float(zeta),
+            delta=float(delta),
+            null_model=null_model,
+            sigma2=sigma2,
+        )
+        results.append(result)
+        loge = float(result["loge"])
+        loge_values.append(loge if np.isfinite(loge) else -np.inf)
+
+    loge_values = np.asarray(loge_values, dtype=float)
+    delta_weights = np.exp(loge_values - logsumexp(loge_values))
+    delta_hat = float(np.sum(delta_grid * delta_weights))
+
+    return {
+        "delta_grid": delta_grid,
+        "loge": loge_values,
+        "delta_weights": delta_weights,
+        "delta_hat": delta_hat,
+        "alt_results": results,
+    }
+
+
+def truncated_eta_mean_from_alt_result(alt_result, eta_moment_backend="auto"):
+    Dmean_post = alt_result["Dmean_post"]
+    DSigma_post = alt_result["DSigma_post"]
+    d = alt_result["d"]
+    Dmean_trunc, backend_used = truncated_mvn_mean(
+        Dmean_post,
+        DSigma_post,
+        d,
+        backend=eta_moment_backend,
+    )
+    adjustment = np.linalg.solve(
+        DSigma_post,
+        Dmean_trunc - Dmean_post,
+    )
+    eta_mean = (
+        alt_result["mean_post"]
+        + alt_result["Sigma_post"] @ alt_result["D"].T @ adjustment
+    )
+    return eta_mean, backend_used
+
+
+def estimate_eta_at_zeta(
+    y,
+    hyperparams,
+    zeta,
+    delta_grid,
+    null_model,
+    sigma2,
+    eta_moment_backend="auto",
+):
+    delta_summary = estimate_delta_at_zeta(
+        y,
+        hyperparams,
+        zeta=zeta,
+        delta_grid=delta_grid,
+        null_model=null_model,
+        sigma2=sigma2,
+    )
+
+    eta_means = {}
+    eta_matrix = []
+    backend_used = None
+    for delta, alt_result in zip(delta_summary["delta_grid"], delta_summary["alt_results"]):
+        eta_mean, curr_backend = truncated_eta_mean_from_alt_result(
+            alt_result,
+            eta_moment_backend=eta_moment_backend,
+        )
+        if backend_used is None:
+            backend_used = curr_backend
+        elif backend_used != curr_backend:
+            backend_used = "mixed"
+        eta_means[float(delta)] = eta_mean
+        eta_matrix.append(eta_mean)
+    eta_matrix = np.vstack(eta_matrix)
+    eta_hat = eta_matrix.T @ delta_summary["delta_weights"]
+
+    return {
+        "eta_hat": eta_hat,
+        "eta_means_by_delta": eta_means,
+        "delta_weights": delta_summary["delta_weights"],
+        "delta_grid": delta_summary["delta_grid"],
+        "eta_moment_backend": backend_used,
+    }
+
+
+def fit_linedet_grid(
+    y,
+    hyperparams,
+    zeta_grid,
+    delta_grid,
+    sigma2,
+    zeta_resolution,
+    cov_case=1,
+    eta_moment_backend="auto",
+    cred_mass=0.9986501,
+    n_jobs=1,
+    chunk_size=None,
+    mvn_cdf_options=None,
+    blas_threads=None,
+):
+    zeta_grid = np.asarray(zeta_grid, dtype=float)
+    delta_grid = np.asarray(delta_grid, dtype=float)
+    param_grid = pd.DataFrame(
+        [(zeta, delta) for zeta in zeta_grid for delta in delta_grid],
+        columns=["zeta", "delta"],
+    )
+    null_model = compute_null_model(
+        y,
+        hyperparams,
+        sigma2=sigma2,
+        cov_case=cov_case,
+    )
+    evaluated = evaluate_param_grid_rows(
+        y,
+        hyperparams,
+        param_grid,
+        null_model=null_model,
+        sigma2=sigma2,
+        zeta_resolution=zeta_resolution,
+        delta_prior_values=delta_grid,
+        n_jobs=n_jobs,
+        chunk_size=chunk_size,
+        mvn_cdf_options=mvn_cdf_options,
+        blas_threads=blas_threads,
+    )
+    summary = summarize_param_grid(evaluated)
+    log_evidence_null = null_model["log_evidence_null"]
+    hpd_set = hpd_grid_multimodal(
+        summary["zeta_posterior"]["zeta"].to_numpy(float),
+        summary["zeta_posterior"]["post_weight"].to_numpy(float),
+        cred_mass=cred_mass,
+    )
+    delta_summary = estimate_delta_at_zeta(
+        y,
+        hyperparams,
+        zeta=summary["zeta_hat"],
+        delta_grid=delta_grid,
+        null_model=null_model,
+        sigma2=sigma2,
+    )
+    fit_point = compute_alt_loge_point(
+        y,
+        hyperparams,
+        zeta=summary["zeta_hat"],
+        delta=delta_summary["delta_hat"],
+        null_model=null_model,
+        sigma2=sigma2,
+    )
+    background = compute_background_posterior(hyperparams, null_model)
+    eta_summary = estimate_eta_at_zeta(
+        y,
+        hyperparams,
+        zeta=summary["zeta_hat"],
+        delta_grid=delta_grid,
+        null_model=null_model,
+        sigma2=sigma2,
+        eta_moment_backend=eta_moment_backend,
+    )
+
+    return {
+        "log_BF": summary["log_evidence_alt"] - log_evidence_null,
+        "log_evidence_alt": summary["log_evidence_alt"],
+        "log_evidence_null": log_evidence_null,
+        "zeta_hat": summary["zeta_hat"],
+        "zeta_post_mean": summary["zeta_post_mean"],
+        "hpd_set": hpd_set,
+        "delta_hat": delta_summary["delta_hat"],
+        "delta_weights": delta_summary["delta_weights"],
+        "alpha_hat": background["alpha_hat"],
+        "alpha_var": background["alpha_var"],
+        "beta_hat": background["beta_hat"],
+        "beta_var": background["beta_var"],
+        "eta_hat": eta_summary["eta_hat"],
+        "eta_means_by_delta": eta_summary["eta_means_by_delta"],
+        "eta_moment_backend": eta_summary["eta_moment_backend"],
+        "eta_ls": fit_point["eta_ls"],
+        "W": fit_point["W"],
+        "zeta_posterior": summary["zeta_posterior"],
+        "param_grid": evaluated,
+        "null_model": null_model,
+        "sigma2": sigma2,
+    }
+
+
+def sample_truncated_mvn_linear(
+    rng,
+    mean,
+    cov,
+    D,
+    d,
+    n,
+    batch_size=256,
+    max_draws=200000,
+):
+    mean = np.asarray(mean, dtype=float)
+    cov = np.asarray(cov, dtype=float)
+    D = np.asarray(D, dtype=float)
+    d = np.asarray(d, dtype=float)
+    samples = []
+    draws = 0
+    while len(samples) < n and draws < max_draws:
+        curr_n = min(batch_size, max_draws - draws)
+        proposal = rng.multivariate_normal(mean, cov, size=curr_n)
+        draws += curr_n
+        keep = np.all((D @ proposal.T).T >= d, axis=1)
+        if np.any(keep):
+            samples.extend(proposal[keep])
+    if len(samples) < n:
+        raise RuntimeError(
+            f"truncated MVN rejection sampler accepted {len(samples)} of {n} samples"
+        )
+    return np.asarray(samples[:n])
+
+
+def sample_posterior_predictive(y, hyperparams, fit_result, n=5000, seed=1):
+    rng = np.random.default_rng(seed)
+    y = np.asarray(y, dtype=float)
+    null_model = fit_result["null_model"]
+    sigma2 = fit_result["sigma2"]
+    C_diag = covariance_diag(hyperparams, sigma2, cov_case=1)
+
+    alpha_sample = rng.normal(
+        loc=fit_result["alpha_hat"],
+        scale=np.sqrt(fit_result["alpha_var"]),
+        size=n,
+    )
+    beta_sample = rng.multivariate_normal(
+        fit_result["beta_hat"],
+        fit_result["beta_var"],
+        size=n,
+    )
+
+    param_grid = fit_result["param_grid"]
+    log_joint = param_grid["log_joint"].to_numpy(float)
+    weights = np.exp(log_joint - logsumexp(log_joint))
+    sample_idx = rng.choice(np.arange(len(param_grid)), size=n, replace=True, p=weights)
+    sampled_grid = param_grid.iloc[sample_idx][["zeta", "delta"]].reset_index(drop=True)
+
+    alt_context = make_alt_context(y, hyperparams, null_model, sigma2)
+    eta_sample = [None] * n
+    W_list = [None] * n
+    grouped = sampled_grid.groupby(["zeta", "delta"], sort=False).indices
+    for (zeta, delta), indices in grouped.items():
+        alt = compute_alt_loge_point(
+            y,
+            hyperparams,
+            zeta=float(zeta),
+            delta=float(delta),
+            null_model=null_model,
+            sigma2=sigma2,
+            alt_context=alt_context,
+        )
+        curr_eta = sample_truncated_mvn_linear(
+            rng,
+            alt["mean_post"],
+            alt["Sigma_post"],
+            alt["D"],
+            alt["d"],
+            n=len(indices),
+        )
+        for local_i, draw_i in enumerate(indices):
+            eta_sample[draw_i] = curr_eta[local_i]
+            W_list[draw_i] = alt["W"]
+
+    X = null_model["X_perp"]
+    m = np.empty((n, y.size))
+    for i in range(n):
+        m[i] = alpha_sample[i] + X @ beta_sample[i] + W_list[i] @ eta_sample[i]
+    y_tilde = m + rng.normal(scale=np.sqrt(C_diag), size=m.shape)
+
+    return {
+        "y_tilde": y_tilde,
+        "m": m,
+        "alpha": alpha_sample,
+        "beta": beta_sample,
+        "eta": eta_sample,
+        "zeta": sampled_grid["zeta"].to_numpy(float),
+        "delta": sampled_grid["delta"].to_numpy(float),
+    }
+
+
+def posterior_predictive_summary(data, draws, gap_indices=(56, 132)):
+    y_tilde = np.asarray(draws["y_tilde"], dtype=float)
+    out = pd.DataFrame(
+        {
+            "wavelength": data["wavelength"].to_numpy(float),
+            "flux": data["flux"].to_numpy(float),
+            "median": np.median(y_tilde, axis=0),
+            "mean": np.mean(y_tilde, axis=0),
+            "lower": np.quantile(y_tilde, 0.025, axis=0),
+            "upper": np.quantile(y_tilde, 0.975, axis=0),
+        }
+    )
+    out["segment"] = 1
+    for segment, gap_idx in enumerate(gap_indices, start=2):
+        if gap_idx < len(out):
+            out.loc[gap_idx:, "segment"] = segment
+    return out
