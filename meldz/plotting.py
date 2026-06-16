@@ -199,7 +199,10 @@ def plot_fitted_spectrum(
         float(fit_result["alpha_hat"])
         + null_model["X_perp"] @ np.asarray(fit_result["beta_hat"], dtype=float)
     )
-    W = compute_phi_matrix(zeta, delta, hyperparams)
+    W = fit_result.get("W")
+    if W is None:
+        W = null_model["M_X_perp"] @ null_model["M_ones"] @ compute_phi_matrix(zeta, delta, hyperparams)
+    W = np.asarray(W, dtype=float)
     total = background + W @ eta
 
     segments = _contiguous_segments(x, gap_factor=5.0)

@@ -554,7 +554,7 @@ class StructuralParityTests(unittest.TestCase):
         self.assertEqual(ax.get_ylabel(), "Flux")
         plt.close(fig)
 
-    def test_fitted_spectrum_plot_uses_physical_line_basis(self):
+    def test_fitted_spectrum_plot_uses_projected_model_basis(self):
         import matplotlib
 
         matplotlib.use("Agg")
@@ -577,16 +577,13 @@ class StructuralParityTests(unittest.TestCase):
             eta_moment_backend="truncnorm-package",
         )
 
-        raw_W = compute_phi_matrix(fit["zeta_hat"], fit["delta_hat"], hyperparams)
         background = (
             float(fit["alpha_hat"])
             + fit["null_model"]["X_perp"] @ np.asarray(fit["beta_hat"], dtype=float)
         )
-        expected_total = background + raw_W @ np.asarray(fit["eta_fit"], dtype=float)
+        expected_total = background + fit["W"] @ np.asarray(fit["eta_fit"], dtype=float)
 
-        fit_with_bad_projected_basis = dict(fit)
-        fit_with_bad_projected_basis["W"] = np.zeros_like(fit["W"])
-        fig, ax = meldz.plot_fitted_spectrum(data, fit_with_bad_projected_basis, hyperparams)
+        fig, ax = meldz.plot_fitted_spectrum(data, fit, hyperparams)
         blue_lines = [line for line in ax.lines if line.get_color() == "blue"]
         plotted_y = np.concatenate([line.get_ydata() for line in blue_lines])
 
