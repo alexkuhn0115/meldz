@@ -67,6 +67,8 @@ By default, `meldz.fit` estimates the alternative-model MLE for `sigma2` and
 uses that plug-in value for both null and alternative fits, matching the
 manuscript workflow. Advanced users can still pass `sigma2=` explicitly for
 validation or sensitivity checks.
+The default HPD mass is the two-sided normal three-sigma convention,
+`2 * Phi(3) - 1 = 0.9973002039367398`.
 
 Basic matplotlib helpers are exported for immediate visual checks:
 

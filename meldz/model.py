@@ -12,6 +12,7 @@ from scipy.stats import beta, multivariate_normal, norm
 
 R_MVN_CDF_OPTIONS = {"maxpts": 25000, "abseps": 1.0e-3, "releps": 0.0}
 STRICT_MVN_CDF_OPTIONS = {"maxpts": 1000000, "abseps": 1.0e-10, "releps": 1.0e-10}
+THREE_SIGMA_CRED_MASS = 0.9973002039367398
 _WORKER_THREADPOOL_LIMIT = None
 
 
@@ -927,7 +928,7 @@ def fit_linedet_grid(
     zeta_resolution=0.001,
     cov_case=1,
     eta_moment_backend="auto",
-    cred_mass=0.9986501,
+    cred_mass=THREE_SIGMA_CRED_MASS,
     n_jobs=1,
     chunk_size=None,
     mvn_cdf_options=None,

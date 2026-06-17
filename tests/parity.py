@@ -1,4 +1,6 @@
 import unittest
+import inspect
+import math
 from pathlib import Path
 import sys
 
@@ -12,6 +14,7 @@ sys.path.insert(0, str(ROOT))
 
 from meldz.model import (
     R_MVN_CDF_OPTIONS,
+    THREE_SIGMA_CRED_MASS,
     compute_background_posterior,
     compute_alt_loge_point,
     compute_null_model,
@@ -109,6 +112,7 @@ class StructuralParityTests(unittest.TestCase):
             "Hyperparams",
             "R_MVN_CDF_OPTIONS",
             "STRICT_MVN_CDF_OPTIONS",
+            "THREE_SIGMA_CRED_MASS",
             "compute_alt_loge_point",
             "compute_background_posterior",
             "compute_null_model",
@@ -121,6 +125,7 @@ class StructuralParityTests(unittest.TestCase):
             "hpd_grid_multimodal",
             "load_hyperparams_from_fixture",
             "make_alt_context",
+            "plot_eta_activation",
             "plot_fitted_spectrum",
             "plot_mode_corners",
             "plot_posterior_corner",
@@ -360,6 +365,17 @@ class StructuralParityTests(unittest.TestCase):
                     rtol=1.0e-12,
                     atol=1.0e-12,
                 )
+
+    def test_fit_default_hpd_mass_uses_two_sided_three_sigma_convention(self):
+        expected = math.erf(3.0 / math.sqrt(2.0))
+
+        self.assertAlmostEqual(THREE_SIGMA_CRED_MASS, expected, places=15)
+        signature = inspect.signature(fit_linedet_grid)
+        self.assertAlmostEqual(
+            signature.parameters["cred_mass"].default,
+            expected,
+            places=15,
+        )
 
     def test_background_posterior_matches_r_fixture(self):
         for spec_name in SPEC_NAMES:
@@ -609,6 +625,58 @@ class StructuralParityTests(unittest.TestCase):
 
         self.assertEqual(axes.shape, (3, 3))
         self.assertNotEqual(axes[-1, 0].get_ylabel(), "delta")
+        plt.close(fig)
+
+    def test_eta_activation_plot_accepts_parameter_draws(self):
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        import meldz
+
+        draws = pd.DataFrame(
+            {
+                "zeta": [1.0, 1.1, 3.8, 3.9],
+                "eta:OII": [0.0, 0.0, 0.04, 0.05],
+                "eta:Halpha": [0.10, 0.12, 0.0, 0.0],
+            }
+        )
+
+        fig, ax = meldz.plot_eta_activation(draws)
+
+        self.assertEqual(ax.get_xlabel(), "Redshift")
+        self.assertEqual(ax.get_ylabel(), "Emission line")
+        self.assertEqual(len(ax.get_yticks()), 2)
+        plt.close(fig)
+
+    def test_eta_activation_plot_can_group_by_hpd_regions(self):
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        import meldz
+
+        draws = pd.DataFrame(
+            {
+                "zeta": [1.0, 1.01, 3.8, 3.81],
+                "eta:OII": [0.0, 0.0, 0.04, 0.05],
+                "eta:Halpha": [0.10, 0.12, 0.0, 0.0],
+            }
+        )
+        fit = {
+            "hpd_set": pd.DataFrame(
+                {
+                    "lower": [0.99, 3.79],
+                    "upper": [1.02, 3.82],
+                    "mass": [0.4, 0.6],
+                }
+            )
+        }
+
+        fig, ax = meldz.plot_eta_activation(draws, fit_result=fit, group_by="hpd")
+
+        self.assertEqual(ax.get_xlabel(), "HPD redshift region")
+        self.assertEqual(len(ax.get_xticks()), 2)
         plt.close(fig)
 
     def test_mode_corner_plot_returns_mode_specific_figures(self):

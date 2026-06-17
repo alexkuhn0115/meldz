@@ -272,6 +272,131 @@ def plot_posterior_corner(
     return _plot_corner_grid(draws[variables], variables, title)
 
 
+def plot_eta_activation(
+    parameter_draws,
+    fit_result=None,
+    eta_cols=None,
+    zeta_col="zeta",
+    group_by="grid",
+    inactive_at=0.0,
+    active_tol=1.0e-12,
+    max_draws=5000,
+    seed=1,
+    ax=None,
+):
+    """Plot which line intensities are active across posterior redshift draws."""
+    if group_by not in {"grid", "hpd"}:
+        raise ValueError("group_by must be 'grid' or 'hpd'")
+    draws = _as_frame(parameter_draws)
+    if zeta_col not in draws.columns:
+        raise ValueError(f"parameter_draws is missing '{zeta_col}'")
+    if eta_cols is None:
+        eta_cols = [col for col in draws.columns if str(col).startswith("eta:")]
+    missing = [col for col in eta_cols if col not in draws.columns]
+    if missing:
+        raise ValueError(f"parameter_draws is missing columns: {missing}")
+    if not eta_cols:
+        raise ValueError("no eta columns were provided")
+
+    if len(draws) > max_draws:
+        draws = draws.sample(n=max_draws, random_state=seed).reset_index(drop=True)
+
+    n_draws = len(draws)
+    long = draws[[zeta_col] + list(eta_cols)].melt(
+        id_vars=zeta_col,
+        var_name="line",
+        value_name="eta",
+    )
+    long = long.dropna(subset=[zeta_col, "eta"]).reset_index(drop=True)
+    long["line"] = long["line"].str.replace("eta:", "", regex=False)
+    line_labels = [str(col).replace("eta:", "") for col in eta_cols]
+    line_to_y = {line: i for i, line in enumerate(line_labels)}
+    long["y"] = long["line"].map(line_to_y).astype(float)
+    long["active"] = np.abs(long["eta"].to_numpy(float) - inactive_at) > active_tol
+
+    x_col = zeta_col
+    x_label = "Redshift"
+    xticks = None
+    xticklabels = None
+    if group_by == "hpd":
+        if fit_result is None or "hpd_set" not in fit_result:
+            raise ValueError("group_by='hpd' requires fit_result with an 'hpd_set'")
+        hpd = _as_frame(fit_result["hpd_set"]).sort_values("lower").reset_index(drop=True)
+        long["hpd_region"] = np.nan
+        for i, row in hpd.iterrows():
+            in_region = (
+                (long[zeta_col].to_numpy(float) >= float(row["lower"]))
+                & (long[zeta_col].to_numpy(float) <= float(row["upper"]))
+            )
+            long.loc[in_region, "hpd_region"] = i + 1
+        long = long.dropna(subset=["hpd_region"]).reset_index(drop=True)
+        long["hpd_region"] = long["hpd_region"].astype(int)
+        x_col = "hpd_region"
+        x_label = "HPD redshift region"
+        xticks = np.arange(1, len(hpd) + 1)
+        xticklabels = [
+            f"{i + 1}\n[{row.lower:.3f}, {row.upper:.3f}]"
+            for i, row in hpd.iterrows()
+        ]
+
+    summary = (
+        long.groupby([x_col, "line", "y"], sort=False)
+        .agg(
+            n=("eta", "size"),
+            active_prob=("active", "mean"),
+            eta_mean=("eta", "mean"),
+        )
+        .reset_index()
+    )
+    summary["post_mass"] = summary["n"] / float(n_draws)
+    active = summary["active_prob"].to_numpy(float) > active_tol
+    sizes = 10.0 + 420.0 * np.sqrt(summary["post_mass"].to_numpy(float))
+
+    plt = _get_pyplot()
+    if ax is None:
+        fig, ax = plt.subplots(figsize=(8.0, max(3.0, 0.32 * len(line_labels) + 1.4)))
+    else:
+        fig = ax.figure
+
+    inactive_points = summary.loc[~active]
+    if len(inactive_points) > 0:
+        ax.scatter(
+            inactive_points[x_col],
+            inactive_points["y"],
+            s=sizes[~active],
+            color="0.82",
+            alpha=0.18,
+            linewidths=0,
+        )
+
+    active_points = summary.loc[active]
+    scatter = None
+    if len(active_points) > 0:
+        scatter = ax.scatter(
+            active_points[x_col],
+            active_points["y"],
+            s=sizes[active],
+            c=active_points["eta_mean"],
+            cmap="viridis",
+            alpha=0.65,
+            linewidths=0,
+        )
+        cbar = fig.colorbar(scatter, ax=ax, pad=0.015)
+        cbar.set_label("eta")
+
+    ax.set_yticks(np.arange(len(line_labels)))
+    ax.set_yticklabels(line_labels)
+    if xticks is not None:
+        ax.set_xticks(xticks)
+        ax.set_xticklabels(xticklabels)
+    ax.set_xlabel(x_label)
+    ax.set_ylabel("Emission line")
+    ax.grid(True, axis="x", color="#e6e6e6", linewidth=0.8)
+    ax.set_axisbelow(True)
+    fig.tight_layout()
+    return fig, ax
+
+
 def plot_mode_corners(
     parameter_draws,
     fit_result,

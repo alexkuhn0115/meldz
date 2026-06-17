@@ -4,6 +4,7 @@ from meldz.model import (
     Hyperparams,
     R_MVN_CDF_OPTIONS,
     STRICT_MVN_CDF_OPTIONS,
+    THREE_SIGMA_CRED_MASS,
     compute_alt_loge_point,
     compute_background_posterior,
     compute_null_model,
@@ -23,6 +24,7 @@ from meldz.model import (
 )
 from meldz.plotting import (
     plot_fitted_spectrum,
+    plot_eta_activation,
     plot_mode_corners,
     plot_posterior_corner,
     plot_posterior_predictive,
@@ -36,6 +38,7 @@ __all__ = [
     "Hyperparams",
     "R_MVN_CDF_OPTIONS",
     "STRICT_MVN_CDF_OPTIONS",
+    "THREE_SIGMA_CRED_MASS",
     "compute_alt_loge_point",
     "compute_background_posterior",
     "compute_null_model",
@@ -48,6 +51,7 @@ __all__ = [
     "hpd_grid_multimodal",
     "load_hyperparams_from_fixture",
     "make_alt_context",
+    "plot_eta_activation",
     "plot_fitted_spectrum",
     "plot_mode_corners",
     "plot_posterior_corner",
