@@ -62,6 +62,7 @@ This writes a compact analysis bundle under
 
 ```text
 fit_summary.csv
+runtime_summary.csv
 hpd_set.csv
 zeta_posterior.csv
 posterior_predictive_summary.csv

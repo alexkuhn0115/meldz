@@ -9,9 +9,11 @@ plots using the manuscript-style full redshift grid.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import sys
+import time
 import warnings
 
 import numpy as np
@@ -105,6 +107,13 @@ def save_fig(fig, path, tight=True):
     fig.savefig(path, dpi=180)
 
 
+@contextmanager
+def timed_step(rows, label):
+    started = time.perf_counter()
+    yield
+    rows.append({"step": label, "seconds": time.perf_counter() - started})
+
+
 def main():
     args = parse_args()
     n_jobs = parse_n_jobs(args.n_jobs)
@@ -123,6 +132,7 @@ def main():
     y = data["flux"].to_numpy(float)
     hyperparams, _bg_basis = meldz.load_hyperparams_from_fixture(spec_dir)
     zeta_grid, delta_grid = load_grid(spec_dir, args.grid)
+    timing_rows = []
     if args.grid == "smoke":
         print("Using --grid smoke: quick syntax check only, not a scientific fit.")
     print(
@@ -130,66 +140,81 @@ def main():
         f"and {len(delta_grid)} line-width points with n_jobs={n_jobs}."
     )
 
-    result = meldz.fit(
-        y,
-        hyperparams,
-        zeta_grid=zeta_grid,
-        delta_grid=delta_grid,
-        zeta_resolution=0.001,
-        eta_moment_backend="truncnorm-package",
-        n_jobs=n_jobs,
-    )
-    write_summary(result, out_dir)
+    print("[1/5] Fitting redshift and line-width grid...")
+    with timed_step(timing_rows, "fit"):
+        result = meldz.fit(
+            y,
+            hyperparams,
+            zeta_grid=zeta_grid,
+            delta_grid=delta_grid,
+            zeta_resolution=0.001,
+            eta_moment_backend="truncnorm-package",
+            n_jobs=n_jobs,
+        )
+    print("[2/5] Writing fit summaries...")
+    with timed_step(timing_rows, "write fit summaries"):
+        write_summary(result, out_dir)
 
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    fig, _ax = meldz.plot_spectrum(data)
-    save_fig(fig, out_dir / "observed_spectrum.png")
-    plt.close(fig)
+    print("[3/5] Creating observed-spectrum and MAP-fit plots...")
+    with timed_step(timing_rows, "spectrum and MAP-fit plots"):
+        fig, _ax = meldz.plot_spectrum(data)
+        save_fig(fig, out_dir / "observed_spectrum.png")
+        plt.close(fig)
 
-    fig, _ax = meldz.plot_fitted_spectrum(data, result, hyperparams)
-    save_fig(fig, out_dir / "map_fit.png")
-    plt.close(fig)
+        fig, _ax = meldz.plot_fitted_spectrum(data, result, hyperparams)
+        save_fig(fig, out_dir / "map_fit.png")
+        plt.close(fig)
 
-    predictive_draws = meldz.sample_posterior_predictive(
-        y,
-        hyperparams,
-        result,
-        n=args.n_predictive_draws,
-        seed=args.seed,
-    )
-    predictive = meldz.posterior_predictive_summary(data, predictive_draws)
-    predictive.to_csv(out_dir / "posterior_predictive_summary.csv", index=False)
-    fig, _ax = meldz.plot_posterior_predictive(predictive)
-    save_fig(fig, out_dir / "posterior_predictive.png")
-    plt.close(fig)
+    print("[4/5] Drawing posterior predictive samples and plot...")
+    with timed_step(timing_rows, "posterior predictive draws and plot"):
+        predictive_draws = meldz.sample_posterior_predictive(
+            y,
+            hyperparams,
+            result,
+            n=args.n_predictive_draws,
+            seed=args.seed,
+        )
+        predictive = meldz.posterior_predictive_summary(data, predictive_draws)
+        predictive.to_csv(out_dir / "posterior_predictive_summary.csv", index=False)
+        fig, _ax = meldz.plot_posterior_predictive(predictive)
+        save_fig(fig, out_dir / "posterior_predictive.png")
+        plt.close(fig)
 
-    parameter_draws = meldz.sample_posterior_parameters(
-        y,
-        hyperparams,
-        result,
-        n=args.n_parameter_draws,
-        seed=args.seed + 1,
-        inactive_value=0.0,
-        include_fixed_companions=True,
-    )
-    parameter_draws.to_csv(out_dir / "posterior_parameter_draws.csv", index=False)
-    fig, _axes = meldz.plot_redshift_eta_summary(
-        parameter_draws,
-        result,
-        prob_scale="log",
-        cmap="gray_r",
-    )
-    save_fig(fig, out_dir / "redshift_eta_summary.png", tight=False)
-    plt.close(fig)
+    print("[5/5] Drawing posterior parameter samples and redshift/eta plot...")
+    with timed_step(timing_rows, "posterior parameter draws and redshift/eta plot"):
+        parameter_draws = meldz.sample_posterior_parameters(
+            y,
+            hyperparams,
+            result,
+            n=args.n_parameter_draws,
+            seed=args.seed + 1,
+            inactive_value=0.0,
+            include_fixed_companions=True,
+        )
+        parameter_draws.to_csv(out_dir / "posterior_parameter_draws.csv", index=False)
+        fig, _axes = meldz.plot_redshift_eta_summary(
+            parameter_draws,
+            result,
+            prob_scale="log",
+            cmap="gray_r",
+        )
+        save_fig(fig, out_dir / "redshift_eta_summary.png", tight=False)
+        plt.close(fig)
 
     print(f"Wrote MELDz example outputs to {out_dir}")
     print(
         pd.read_csv(out_dir / "fit_summary.csv").to_string(index=False)
     )
+    timing = pd.DataFrame(timing_rows)
+    timing.loc[len(timing)] = {"step": "total", "seconds": timing["seconds"].sum()}
+    timing.to_csv(out_dir / "runtime_summary.csv", index=False)
+    print("\nRuntime breakdown:")
+    print(timing.to_string(index=False, formatters={"seconds": "{:.2f}".format}))
 
 
 if __name__ == "__main__":
