@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 
 from meldz.model import (
@@ -22,10 +22,10 @@ from meldz.model import (
     fit_linedet_grid,
     load_hyperparams_from_fixture,
 )
-from scripts.run_reproducible_examples import write_posterior_plot
+from validation.r_parity.scripts.run_reproducible_examples import write_posterior_plot
 
 
-FIXTURE_ROOT = ROOT / "validation" / "parity" / "fixtures"
+FIXTURE_ROOT = ROOT / "validation" / "r_parity" / "fixtures"
 SPEC_NAMES = ["spec_00004", "spec_00033", "spec_02263"]
 DELTA_GRID = np.array([1.0, 1.5, 2.0, 2.5, 3.0])
 
@@ -508,7 +508,13 @@ class SlowParityTests(unittest.TestCase):
             completed = subprocess.run(
                 [
                     sys.executable,
-                    str(ROOT / "scripts" / "run_reproducible_examples.py"),
+                    str(
+                        ROOT
+                        / "validation"
+                        / "r_parity"
+                        / "scripts"
+                        / "run_reproducible_examples.py"
+                    ),
                     "--spectra",
                     "spec_02263",
                     "--grid",

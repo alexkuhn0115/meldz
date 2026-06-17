@@ -9,9 +9,9 @@ they are not required for ordinary use of `meldz` on new spectra.
 The three validation spectra live under:
 
 ```text
-validation/parity/fixtures/spec_00004
-validation/parity/fixtures/spec_00033
-validation/parity/fixtures/spec_02263
+validation/r_parity/fixtures/spec_00004
+validation/r_parity/fixtures/spec_00033
+validation/r_parity/fixtures/spec_02263
 ```
 
 Each fixture contains the spectrum data, model hyperparameters, exported grids,
@@ -25,7 +25,7 @@ parity suite:
 Run the fast parity suite from the repository root:
 
 ```bash
-python3 tests/parity.py
+python3 validation/r_parity/tests/parity.py
 ```
 
 This checks structural model pieces, selected likelihood/evidence values,
@@ -37,7 +37,7 @@ interfaces.
 For the closest reproduction of the R examples, run:
 
 ```bash
-python3 scripts/run_reproducible_examples.py \
+python3 validation/r_parity/scripts/run_reproducible_examples.py \
   --spectra spec_00004 spec_00033 spec_02263 \
   --grid full \
   --n-jobs 8 \
@@ -68,4 +68,4 @@ material.
 ## Detailed Notes
 
 For the longer migration note with additional commands and expected numerical
-agreement, see `docs/python_reproducible_examples.md`.
+agreement, see `validation/r_parity/python_reproducible_examples.md`.

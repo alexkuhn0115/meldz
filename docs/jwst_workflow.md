@@ -17,10 +17,10 @@ At minimum, a fit needs:
 - a redshift grid;
 - a line-width grid.
 
-The current low-level API expects these pieces in the same structure used by
-the manuscript model. The validation fixtures under
-`validation/parity/fixtures` show the flat CSV representation used for parity
-checks.
+The current low-level API expects these pieces explicitly. A JWST preset
+builder for the manuscript defaults is the next user-facing layer: it should
+construct the line list, prior hyperparameters, detector gaps, background
+basis, and default redshift/line-width grids from a prepared spectrum table.
 
 ## Preparing Raw `.dat` Files
 
@@ -61,32 +61,15 @@ data = meldz.load_prepared_spectrum("outputs/my_prepared_spectra.csv", "00004")
 The long CSV is meant to be convenient for batch processing and easy to audit,
 while `load_prepared_spectrum` keeps one-spectrum workflows simple.
 
-## End-To-End Example
-
-The quickest way to see the complete workflow is:
-
-```bash
-python3 examples/fit_and_plot_fixture.py \
-  --spectrum spec_00004 \
-  --grid full \
-  --n-jobs auto \
-  --output-dir outputs/example_fit
-```
-
-This reads one bundled spectrum, estimates the default plug-in `sigma2`, fits
-the redshift and line-width grid, writes posterior summary CSVs, and creates
-the observed-spectrum, MAP-fit, posterior-predictive, and redshift/eta summary
-plots. `--n-jobs auto` uses the available cores conservatively; pass an integer
-such as `--n-jobs 8` to control parallelism explicitly. When more than one
-worker is used, the example defaults to one BLAS/LAPACK thread per worker to
-avoid oversubscribing cores. Use `--grid smoke` only for a quick syntax check,
-not as a scientific fit.
+This preparation step handles raw data scaling and object-ID bookkeeping. It
+does not yet build the full model configuration needed for a scientific fit.
 
 ## Defaults
 
-The manuscript JWST hyperparameters are treated as the reference default setup.
-They are appropriate for reproducing the included examples and for nearby JWST
-analyses using the same preprocessing assumptions.
+The manuscript JWST hyperparameters are the reference default setup. They should
+be exposed through a small preset builder rather than through validation
+fixtures. That builder should be the standard route for JWST spectra using the
+same preprocessing assumptions.
 
 The defaults should not yet be read as instrument-general. Other instruments,
 or substantially different JWST preprocessing choices, may require different
@@ -187,7 +170,11 @@ or `group_line_labels=False` to change those display choices.
 
 ## Current Limitations
 
-The first user-facing workflow is JWST-oriented. A cleaner helper for going from
-new spectrum tables to a complete `hyperparams` object is still being designed.
-Until then, the validation fixtures and reproducible-example scripts are the
-most concrete examples of the expected model inputs.
+The first user-facing workflow is JWST-oriented. A helper for going from
+prepared spectrum tables to a complete `hyperparams` object is still being
+designed. Until then, users can prepare raw `.dat` files and inspect spectra,
+but full fits require supplying the model configuration explicitly.
+
+R-parity fixtures and migration checks live under `validation/r_parity/` and
+are documented in `docs/validation.md`. They are developer-validation material,
+not the intended user workflow.

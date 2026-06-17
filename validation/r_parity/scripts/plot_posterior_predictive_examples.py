@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 
 from meldz.model import (
@@ -21,7 +21,7 @@ from meldz.model import (
 )
 from meldz.plotting import plot_posterior_predictive
 from scripts.blas_threads import blas_thread_context, default_blas_threads
-from scripts.run_reproducible_examples import MVN_CDF_PRESETS
+from validation.r_parity.scripts.run_reproducible_examples import MVN_CDF_PRESETS
 
 
 DEFAULT_SPECTRA = ["spec_00004", "spec_00033", "spec_02263"]
@@ -35,7 +35,7 @@ def parse_args():
     parser.add_argument(
         "--fixture-root",
         type=Path,
-        default=ROOT / "validation" / "parity" / "fixtures",
+        default=ROOT / "validation" / "r_parity" / "fixtures",
     )
     parser.add_argument("--spectra", nargs="+", default=DEFAULT_SPECTRA)
     parser.add_argument("--n-draws", type=int, default=5000)

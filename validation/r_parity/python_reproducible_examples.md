@@ -6,7 +6,7 @@ guide, see `docs/validation.md`.
 This note describes how to verify that the Python implementation reproduces the
 R reproducible examples from `alexkuhn0115/Bayesian-emission-line-detection-public`.
 It assumes the R fixtures have already been generated under
-`validation/parity/fixtures`.
+`validation/r_parity/fixtures`.
 
 ## Environment
 
@@ -229,7 +229,7 @@ its redshift interval, and the script combines the conditional log evidences as
 
 ## Generate R Fixtures
 
-If `validation/parity/fixtures` is missing or stale, regenerate it from the cloned
+If `validation/r_parity/fixtures` is missing or stale, regenerate it from the cloned
 R repository:
 
 ```bash
@@ -246,7 +246,7 @@ reproducible-example spectra.
 From the workspace root:
 
 ```bash
-python3 scripts/run_reproducible_examples.py \
+python3 validation/r_parity/scripts/run_reproducible_examples.py \
   --spectra spec_00004 spec_00033 spec_02263 \
   --grid full \
   --n-jobs 8 \
@@ -294,7 +294,7 @@ To reproduce manuscript-style posterior predictive plots for the same three
 spectra, run:
 
 ```bash
-python3 scripts/plot_posterior_predictive_examples.py \
+python3 validation/r_parity/scripts/plot_posterior_predictive_examples.py \
   --spectra spec_00004 spec_00033 spec_02263 \
   --n-draws 5000 \
   --n-jobs 8 \
@@ -326,7 +326,7 @@ but they do not attempt to match R's random-number stream draw for draw.
 To reproduce discrete marginal posterior plots for redshift, run:
 
 ```bash
-python3 scripts/plot_redshift_marginals.py \
+python3 validation/r_parity/scripts/plot_redshift_marginals.py \
   --posterior-input outputs/python_full_grid_all_examples_posterior.csv \
   --spectra spec_00004 spec_00033 spec_02263 \
   --output outputs/python_redshift_marginals.png \
@@ -356,13 +356,13 @@ and separated posterior modes visually faithful to the discrete grid.
 Fast structural and aggregation parity:
 
 ```bash
-python3 tests/parity.py
+python3 validation/r_parity/tests/parity.py
 ```
 
 Slow pointwise, grid, eta backend, runner, and report parity:
 
 ```bash
-python3 tests/parity_slow.py
+python3 validation/r_parity/tests/parity_slow.py
 ```
 
 The slow suite currently exercises `truncnorm`, optional `rpy2`/`tmvtnorm`
@@ -372,8 +372,8 @@ local shell rather than the managed sandbox if process-pool behavior matters.
 Current checkpoint on these fixtures:
 
 ```text
-python3 tests/parity.py      17 tests, OK, 9.499 s
-python3 tests/parity_slow.py 16 tests, OK, 83.003 s
+python3 validation/r_parity/tests/parity.py      17 tests, OK, 9.499 s
+python3 validation/r_parity/tests/parity_slow.py 16 tests, OK, 83.003 s
 ```
 
 The known `truncnorm` runtime warning and R locale startup warnings may appear

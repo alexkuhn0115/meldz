@@ -11,11 +11,10 @@ import pandas as pd
 from scipy.special import logsumexp
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from meldz import load_hyperparams_from_fixture
-from meldz.model import get_active
+from meldz.model import get_active, load_hyperparams_from_fixture
 from scripts.blas_threads import blas_thread_context, default_blas_threads
 from experiments.sampler_comparisons.run_dynesty_explicit_eta_smoke import run_dynesty_explicit_eta_smoke
 from experiments.sampler_comparisons.run_dynesty_marginalized_eta_smoke import (
@@ -32,7 +31,7 @@ def parse_args():
     parser.add_argument(
         "--fixture-root",
         type=Path,
-        default=ROOT / "fixtures" / "parity",
+        default=ROOT / "validation" / "r_parity" / "fixtures",
     )
     parser.add_argument("--nlive", type=int, default=50)
     parser.add_argument("--dlogz", type=float, default=5.0)

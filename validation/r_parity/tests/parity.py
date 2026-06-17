@@ -12,7 +12,7 @@ import pandas as pd
 from pandas.errors import EmptyDataError
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 
 from meldz.model import (
@@ -48,12 +48,15 @@ from experiments.sampler_comparisons.extensions import (
     marginalized_alt_loge_given_sigma2,
     null_log_evidence_given_sigma2,
 )
-from scripts.run_reproducible_examples import (
+from validation.r_parity.scripts.run_reproducible_examples import (
     ETA_MOMENT_BACKENDS,
     build_agreement_report,
     grid_from_fixture,
 )
-from scripts.plot_redshift_marginals import prepare_redshift_marginals, write_redshift_plots
+from validation.r_parity.scripts.plot_redshift_marginals import (
+    prepare_redshift_marginals,
+    write_redshift_plots,
+)
 from experiments.sampler_comparisons.compare_sigma2_integration_reduced_grid import select_reduced_grid
 from experiments.sampler_comparisons.compare_eta_marginalization_selected_points import parse_points
 from experiments.sampler_comparisons.run_dynesty_marginalized_eta_smoke import (
@@ -72,11 +75,10 @@ from experiments.sampler_comparisons.run_dynesty_partitioned_explicit_eta import
     combine_partition_logz,
     run_partitioned_dynesty,
 )
-from scripts.benchmark_parallel_grid import build_sample_grid
+from validation.r_parity.scripts.benchmark_parallel_grid import build_sample_grid
 
 
-VALIDATION_FIXTURE_ROOT = ROOT / "validation" / "parity" / "fixtures"
-LEGACY_FIXTURE_ROOT = ROOT / "fixtures" / "parity"
+VALIDATION_FIXTURE_ROOT = ROOT / "validation" / "r_parity" / "fixtures"
 FIXTURE_ROOT = VALIDATION_FIXTURE_ROOT
 SPEC_NAMES = ["spec_00004", "spec_00033", "spec_02263"]
 
@@ -105,7 +107,7 @@ class StructuralParityTests(unittest.TestCase):
         self.assertEqual(FIXTURE_ROOT, VALIDATION_FIXTURE_ROOT)
         self.assertTrue(
             (VALIDATION_FIXTURE_ROOT / "summary_all.csv").exists(),
-            "R parity fixtures should live under validation/parity/fixtures",
+            "R parity fixtures should live under validation/r_parity/fixtures",
         )
 
     def test_package_public_api_exports_stable_entry_points(self):
@@ -127,7 +129,6 @@ class StructuralParityTests(unittest.TestCase):
             "fit_linedet_grid",
             "hpd_grid_multimodal",
             "load_prepared_spectrum",
-            "load_hyperparams_from_fixture",
             "make_alt_context",
             "object_id_from_jwst_dat",
             "plot_eta_activation",
@@ -691,7 +692,7 @@ class StructuralParityTests(unittest.TestCase):
         completed = subprocess.run(
             [
                 sys.executable,
-                str(ROOT / "examples" / "fit_and_plot_fixture.py"),
+                str(ROOT / "validation" / "r_parity" / "scripts" / "fit_and_plot_fixture.py"),
                 "--help",
             ],
             check=True,

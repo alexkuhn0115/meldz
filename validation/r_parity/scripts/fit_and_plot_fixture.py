@@ -20,10 +20,11 @@ import numpy as np
 import pandas as pd
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 
 import meldz
+from meldz.model import load_hyperparams_from_fixture
 
 
 DEFAULT_DELTA_GRID = np.array([1.0, 1.5, 2.0, 2.5, 3.0])
@@ -49,7 +50,7 @@ def parse_args():
     parser.add_argument(
         "--fixture-root",
         type=Path,
-        default=ROOT / "validation" / "parity" / "fixtures",
+        default=ROOT / "validation" / "r_parity" / "fixtures",
         help="Directory containing bundled fixture spectra.",
     )
     parser.add_argument("--spectrum", default="spec_00004")
@@ -145,7 +146,7 @@ def main():
 
     data = pd.read_csv(spec_dir / "data.csv")
     y = data["flux"].to_numpy(float)
-    hyperparams, _bg_basis = meldz.load_hyperparams_from_fixture(spec_dir)
+    hyperparams, _bg_basis = load_hyperparams_from_fixture(spec_dir)
     zeta_grid, delta_grid = load_grid(spec_dir, args.grid)
     timing_rows = []
     if args.grid == "smoke":

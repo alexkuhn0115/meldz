@@ -13,7 +13,7 @@ import pandas as pd
 from scipy.special import logsumexp
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault("MPLCONFIGDIR", str(Path(tempfile.gettempdir()) / "emline_matplotlib"))
 
@@ -21,10 +21,13 @@ from meldz import (
     R_MVN_CDF_OPTIONS,
     compute_null_model,
     hpd_grid_multimodal,
-    load_hyperparams_from_fixture,
     summarize_param_grid,
 )
-from meldz.model import evaluate_param_grid_rows, scaled_beta_logpdf
+from meldz.model import (
+    evaluate_param_grid_rows,
+    load_hyperparams_from_fixture,
+    scaled_beta_logpdf,
+)
 from experiments.sampler_comparisons.extensions import log_sigma2_quadrature_rule, marginalized_alt_loge_given_sigma2
 
 
@@ -36,7 +39,7 @@ def parse_args():
     parser.add_argument(
         "--fixture-root",
         type=Path,
-        default=ROOT / "fixtures" / "parity",
+        default=ROOT / "validation" / "r_parity" / "fixtures",
     )
     parser.add_argument(
         "--posterior-input",

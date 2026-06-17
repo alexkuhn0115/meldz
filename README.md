@@ -14,7 +14,7 @@ packages named `meld` while keeping the project name MELDz.
 ## Documentation
 
 - `docs/jwst_workflow.md`: current JWST-oriented fitting workflow.
-- `docs/validation.md`: R parity fixtures and reproducibility checks.
+- `docs/validation.md`: developer checks against the original R implementation.
 - `docs/experiments.md`: sampler-comparison and model-extension scripts.
 
 ## Install
@@ -28,7 +28,7 @@ python3 -m pip install -e .
 ```
 
 The default environment is Python-only. R is not required to run the standard
-MELDz workflow or the fast parity checks.
+MELDz workflow.
 
 For an existing Python environment with NumPy, SciPy, pandas, patsy, and
 `truncnorm` available, install the package directly:
@@ -38,49 +38,14 @@ python3 -m pip install -e .
 ```
 
 Optional R/rpy2 support for the `rpy2-tmvtnorm` eta-moment backend is kept in a
-separate validation environment:
+separate developer-validation environment:
 
 ```bash
 conda env update -f environment-validation-r.yml
 python3 -m pip install -e ".[r]"
 ```
 
-## Quickstart Example
-
-Run one bundled spectrum end to end:
-
-```bash
-python3 examples/fit_and_plot_fixture.py \
-  --spectrum spec_00004 \
-  --grid full \
-  --n-jobs auto \
-  --output-dir outputs/example_fit
-```
-
-This writes a compact analysis bundle under
-`outputs/example_fit/spec_00004/`:
-
-```text
-fit_summary.csv
-runtime_summary.csv
-hpd_set.csv
-zeta_posterior.csv
-posterior_predictive_summary.csv
-posterior_parameter_draws.csv
-observed_spectrum.png
-map_fit.png
-posterior_predictive.png
-redshift_eta_summary.png
-```
-
-The default example uses the full redshift grid and parallelizes over available
-cores with `--n-jobs auto`. Pass an integer such as `--n-jobs 8` to control the
-number of workers explicitly. When `--n-jobs > 1`, the example defaults to
-`--blas-threads 1` so BLAS/LAPACK does not oversubscribe cores inside each
-worker. For a quick syntax check only, use `--grid smoke`; that option uses a
-restricted fixture grid and should not be treated as a scientific fit.
-
-## Preparing Raw JWST `.dat` Spectra
+## Quickstart: Prepare Raw JWST `.dat` Spectra
 
 The repository includes three raw `.dat` example spectra under
 `examples/raw_jwst_dat/`. To run the same preprocessing path a user would use
@@ -116,6 +81,11 @@ import meldz
 
 data = meldz.load_prepared_spectrum("outputs/my_prepared_spectra.csv", "00004")
 ```
+
+The remaining JWST user-facing setup is the hyperparameter preset/builder:
+prior hyperparameters, line definitions, detector gaps, background basis, and
+default redshift/line-width grids. Until that layer is finalized, `meldz.fit`
+expects those model inputs to be supplied explicitly.
 
 ## Python API
 
@@ -174,47 +144,12 @@ extra:
 python3 -m pip install -e ".[plots]"
 ```
 
-The lower-level R-parity API is also exported from `meldz`, including
-`fit_linedet_grid`, `estimate_sigma2`, `load_hyperparams_from_fixture`, and
-posterior predictive helpers.
+## Developer Validation
 
-## Validation Fixtures
-
-The repository includes frozen validation fixtures for three spectra from the R
-reproducible example:
-
-```text
-validation/parity/fixtures/spec_00004
-validation/parity/fixtures/spec_00033
-validation/parity/fixtures/spec_02263
-```
-
-These allow the Python implementation to test itself without requiring R to be
-installed.
-
-Run the fast parity suite:
-
-```bash
-python3 tests/parity.py
-```
-
-Run the full-grid reproducible example for one spectrum:
-
-```bash
-python3 scripts/run_reproducible_examples.py \
-  --spectra spec_00004 \
-  --grid full \
-  --n-jobs 8 \
-  --eta-moment-backend truncnorm-package \
-  --output outputs/python_full_grid_spec_00004.csv \
-  --posterior-output outputs/python_full_grid_spec_00004_posterior.csv \
-  --agreement-output outputs/python_full_grid_spec_00004_agreement.csv
-```
-
-Use `--blas-threads 1` if your BLAS/LAPACK setup also tries to use multiple
-threads inside each worker.
-
-For more detail, see `docs/validation.md`.
+R-transition fixtures, parity tests, and reproduction scripts live under
+`validation/r_parity/`. They are useful for development and auditing the Python
+port, but ordinary users should not need them. For details, see
+`docs/validation.md`.
 
 ## Experiments
 

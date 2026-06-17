@@ -12,14 +12,15 @@ from scipy.linalg import cho_factor, cho_solve
 from scipy.special import logsumexp
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from meldz import R_MVN_CDF_OPTIONS, compute_null_model, load_hyperparams_from_fixture, make_alt_context
+from meldz import R_MVN_CDF_OPTIONS, compute_null_model, make_alt_context
 from meldz.model import (
     compute_phi_matrix,
     get_active,
     get_constraints,
+    load_hyperparams_from_fixture,
     log_mvn_density,
     mvn_upper_orthant_logprob,
     scaled_beta_logpdf,
@@ -39,7 +40,7 @@ def parse_args():
     parser.add_argument(
         "--fixture-root",
         type=Path,
-        default=ROOT / "fixtures" / "parity",
+        default=ROOT / "validation" / "r_parity" / "fixtures",
     )
     parser.add_argument("--nlive", type=int, default=200)
     parser.add_argument("--dlogz", type=float, default=1.0)

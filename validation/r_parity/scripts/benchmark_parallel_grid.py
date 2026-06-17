@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 
 from meldz.model import compute_null_model, evaluate_param_grid_rows, load_hyperparams_from_fixture
@@ -27,7 +27,7 @@ def parse_args():
     parser.add_argument(
         "--fixture-root",
         type=Path,
-        default=ROOT / "validation" / "parity" / "fixtures",
+        default=ROOT / "validation" / "r_parity" / "fixtures",
     )
     parser.add_argument("--spectrum", default="spec_00004")
     parser.add_argument("--n-jobs", type=int, default=4)

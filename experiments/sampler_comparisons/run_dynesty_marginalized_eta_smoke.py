@@ -11,12 +11,12 @@ import pandas as pd
 from scipy.special import betainc, betaincinv, logsumexp
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from meldz import R_MVN_CDF_OPTIONS, compute_null_model, load_hyperparams_from_fixture, make_alt_context
+from meldz import R_MVN_CDF_OPTIONS, compute_null_model, make_alt_context
 from experiments.sampler_comparisons.extensions import marginalized_eta_loglikelihood, marginalized_eta_prior_transform
-from meldz.model import scaled_beta_logpdf
+from meldz.model import load_hyperparams_from_fixture, scaled_beta_logpdf
 
 
 def parse_args():
@@ -27,7 +27,7 @@ def parse_args():
     parser.add_argument(
         "--fixture-root",
         type=Path,
-        default=ROOT / "fixtures" / "parity",
+        default=ROOT / "validation" / "r_parity" / "fixtures",
     )
     parser.add_argument("--nlive", type=int, default=200)
     parser.add_argument("--dlogz", type=float, default=1.0)

@@ -12,10 +12,11 @@ from scipy.linalg import cho_factor, cho_solve
 from scipy.special import logsumexp
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from meldz import R_MVN_CDF_OPTIONS, compute_alt_loge_point, compute_null_model, load_hyperparams_from_fixture, make_alt_context
+from meldz import R_MVN_CDF_OPTIONS, compute_alt_loge_point, compute_null_model, make_alt_context
+from meldz.model import load_hyperparams_from_fixture
 
 
 DEFAULT_POINTS = ["1.0,1.0", "2.999,1.0", "3.837,1.0", "2.0,1.0"]
@@ -29,7 +30,7 @@ def parse_args():
     parser.add_argument(
         "--fixture-root",
         type=Path,
-        default=ROOT / "fixtures" / "parity",
+        default=ROOT / "validation" / "r_parity" / "fixtures",
     )
     parser.add_argument("--points", nargs="+", default=DEFAULT_POINTS)
     parser.add_argument("--max-explicit-k", type=int, default=3)
