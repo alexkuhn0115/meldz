@@ -22,7 +22,8 @@ packages named `meld` while keeping the project name MELDz.
 ## Citation And Related Work
 
 If you use MELDz, please cite the manuscript:
-[Bayesian Emission Line Detection](https://arxiv.org/abs/2603.24715).
+[A scalable Bayesian framework for galaxy emission line detection and redshift
+estimation](https://arxiv.org/abs/2603.24715).
 The original R implementation for the manuscript is available at
 [alexkuhn0115/Bayesian-emission-line-detection-public](https://github.com/alexkuhn0115/Bayesian-emission-line-detection-public).
 

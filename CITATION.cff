@@ -3,16 +3,24 @@ message: "If you use MELDz, please cite the manuscript."
 title: "MELDz: Bayesian Multiple Emission Line Detection and Redshift Estimation"
 authors:
   - family-names: "Kuhn"
-    given-names: "Alex"
+    given-names: "Alexander"
 version: "0.1.0"
 url: "https://github.com/alexkuhn0115/meldz"
 repository-code: "https://github.com/alexkuhn0115/meldz"
 license: "MIT"
 preferred-citation:
   type: article
-  title: "Bayesian Emission Line Detection"
+  title: "A scalable Bayesian framework for galaxy emission line detection and redshift estimation"
   authors:
     - family-names: "Kuhn"
-      given-names: "Alex"
+      given-names: "Alexander"
+    - family-names: "Zabelle"
+      given-names: "Bonnabelle"
+    - family-names: "Algeri"
+      given-names: "Sara"
+    - family-names: "Jones"
+      given-names: "Galin L."
+    - family-names: "Scarlata"
+      given-names: "Claudia"
   year: 2026
   url: "https://arxiv.org/abs/2603.24715"
