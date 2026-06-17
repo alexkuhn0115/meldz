@@ -95,14 +95,17 @@ from Angstroms to microns, and flux/error values are multiplied by `1e20`. The
 object ID is parsed from the filename and optional astronomer redshifts are
 merged from `redshifts.dat`.
 
-For private data, the safest pattern is to keep the raw files outside the
-MELDz repository and pass their existing paths directly:
+For private data, keep both the raw files and the prepared CSV outside the
+MELDz repository unless you intentionally want those files in the project
+directory. The `outputs/` directory is ignored by git and is convenient for
+bundled examples, but private processed spectra can still leak through manual
+copying, archiving, or sharing of the working tree. A safer pattern is:
 
 ```bash
 python3 scripts/prepare_jwst_dat.py \
   --data-dir /path/to/private/dat_files \
   --redshifts /path/to/private/redshifts.dat \
-  --output outputs/my_prepared_spectra.csv
+  --output /path/to/private/meldz_outputs/my_prepared_spectra.csv
 ```
 
 Then load one object in Python:
@@ -110,7 +113,10 @@ Then load one object in Python:
 ```python
 import meldz
 
-data = meldz.load_prepared_spectrum("outputs/my_prepared_spectra.csv", "00004")
+data = meldz.load_prepared_spectrum(
+    "/path/to/private/meldz_outputs/my_prepared_spectra.csv",
+    "00004",
+)
 setup = meldz.build_jwst_setup(data)
 result = meldz.fit(
     data["flux"].to_numpy(float),
@@ -191,10 +197,15 @@ Those scripts are useful for methodological comparisons with dynesty, SMC, and
 future Julia/Pigeons work, but they are not part of the stable public API. See
 `docs/experiments.md`.
 
-## Notes On New Spectra
+## Scope
 
-The current public API expects the same ingredients as the manuscript model:
-observed flux values, wavelength/hyperparameter metadata, lab-frame line
-definitions, line priors, missing detector intervals, and grid choices for
-redshift and line width. See `docs/jwst_workflow.md` for the current
-JWST-oriented workflow and limitations.
+MELDz is intended to provide reusable model fitting, JWST-oriented defaults,
+small data adapters, and diagnostic plots. It is not meant to become the full
+manuscript analysis repository. Large batch analyses, private data management,
+reviewer-response experiments, and figure-regeneration pipelines should live in
+separate analysis code that calls the `meldz` package.
+
+The current public API expects observed flux values, wavelength/hyperparameter
+metadata, lab-frame line definitions, line priors, missing detector intervals,
+and grid choices for redshift and line width. See `docs/jwst_workflow.md` for
+the current JWST-oriented workflow and limitations.

@@ -40,14 +40,17 @@ This mirrors the public R preprocessing script: wavelengths are divided by
 by `1e20`. Object IDs are parsed from filenames; optional redshift metadata is
 merged by `full_objid`.
 
-For private collaborator-provided data, keep raw files outside the MELDz
-repository and pass their existing paths directly:
+For private collaborator-provided data, keep both raw files and prepared
+outputs outside the MELDz repository unless you intentionally want those files
+inside the project directory. The repo-local `outputs/` directory is ignored by
+git and is useful for bundled examples, but private processed spectra can still
+be exposed by manual copying, archiving, or sharing of the working tree.
 
 ```bash
 python3 scripts/prepare_jwst_dat.py \
   --data-dir /path/to/private/dat_files \
   --redshifts /path/to/private/redshifts.dat \
-  --output outputs/my_prepared_spectra.csv
+  --output /path/to/private/meldz_outputs/my_prepared_spectra.csv
 ```
 
 For a single fit, load one object from the prepared CSV:
@@ -55,7 +58,10 @@ For a single fit, load one object from the prepared CSV:
 ```python
 import meldz
 
-data = meldz.load_prepared_spectrum("outputs/my_prepared_spectra.csv", "00004")
+data = meldz.load_prepared_spectrum(
+    "/path/to/private/meldz_outputs/my_prepared_spectra.csv",
+    "00004",
+)
 ```
 
 The long CSV is meant to be convenient for batch processing and easy to audit,
@@ -180,6 +186,11 @@ The first user-facing workflow is JWST-oriented and targets the manuscript
 preprocessing assumptions. Other instruments, or substantially different JWST
 preprocessing choices, may require custom line lists, detector gaps, background
 bases, or prior scales.
+
+The JWST `.dat` reader is a lightweight package adapter, not a full manuscript
+analysis pipeline. Large private-data runs, figure regeneration, reviewer
+experiments, and batch analyses over controlled datasets are better kept in a
+separate analysis repository that depends on MELDz.
 
 R-parity fixtures and migration checks live under `validation/r_parity/` and
 are documented in `docs/validation.md`. They are developer-validation material,
