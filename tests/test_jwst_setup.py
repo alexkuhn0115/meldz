@@ -95,6 +95,30 @@ class JWSTSetupTests(unittest.TestCase):
 
         np.testing.assert_allclose(setup.hyperparams.err, [0.2, 0.3])
 
+    def test_jwst_setup_rejects_invalid_flux_or_error_values(self):
+        base = pd.DataFrame(
+            {
+                "wavelength": [1.0, 1.1],
+                "flux": [0.0, 1.0],
+                "err": [0.2, 0.3],
+            }
+        )
+
+        bad_flux = base.copy()
+        bad_flux.loc[0, "flux"] = np.nan
+        with self.assertRaisesRegex(ValueError, "flux values must be finite"):
+            meldz.build_jwst_setup(bad_flux)
+
+        bad_error = base.copy()
+        bad_error.loc[0, "err"] = np.nan
+        with self.assertRaisesRegex(ValueError, "error values must be finite"):
+            meldz.build_jwst_setup(bad_error)
+
+        zero_error = base.copy()
+        zero_error.loc[0, "err"] = 0.0
+        with self.assertRaisesRegex(ValueError, "error values must be positive"):
+            meldz.build_jwst_setup(zero_error)
+
     def test_load_prepared_spectrum_preserves_zero_padded_object_ids(self):
         prepared = meldz.prepare_jwst_dat_batch(
             ROOT / "examples" / "raw_jwst_dat",

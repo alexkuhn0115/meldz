@@ -137,7 +137,19 @@ def build_jwst_setup(
     err_col = _error_column(data)
 
     lambdas = data["wavelength"].to_numpy(float)
+    flux = data["flux"].to_numpy(float)
     err = data[err_col].to_numpy(float)
+    if not np.all(np.isfinite(lambdas)):
+        raise ValueError("JWST spectrum wavelengths must be finite")
+    if not np.all(np.isfinite(flux)):
+        n_bad = int(np.sum(~np.isfinite(flux)))
+        raise ValueError(f"JWST spectrum flux values must be finite; found {n_bad} invalid values")
+    if not np.all(np.isfinite(err)):
+        n_bad = int(np.sum(~np.isfinite(err)))
+        raise ValueError(f"JWST spectrum error values must be finite; found {n_bad} invalid values")
+    if np.any(err <= 0.0):
+        n_bad = int(np.sum(err <= 0.0))
+        raise ValueError(f"JWST spectrum error values must be positive; found {n_bad} non-positive values")
     line_table = JWST_LINE_TABLE.copy()
     line_priors = JWST_LINE_PRIORS.copy()
     eta_fac = line_table["eta_fac"].to_numpy(float)
