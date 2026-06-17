@@ -16,6 +16,8 @@ packages named `meld` while keeping the project name MELDz.
 - `docs/jwst_workflow.md`: current JWST-oriented fitting workflow.
 - `docs/validation.md`: developer checks against the original R implementation.
 - `docs/experiments.md`: sampler-comparison and model-extension scripts.
+- `examples/jwst_single_spectrum_walkthrough.ipynb`: rendered single-spectrum
+  GitHub walkthrough from raw JWST `.dat` input to fit summaries and plots.
 
 ## Install
 
@@ -88,6 +90,9 @@ The full grid is the manuscript JWST grid. For a quick syntax check only, pass
 `--grid smoke`; that option is not a scientific fit. With `--n-jobs auto`,
 MELDz uses available cores and defaults to one BLAS/LAPACK thread per worker to
 avoid oversubscription.
+
+For a browseable start-to-finish version with saved plots and tables, open
+`examples/jwst_single_spectrum_walkthrough.ipynb` on GitHub.
 
 This follows the public R preprocessing script for manuscript-format JWST files
 named like `Par028_00004.specG115pG150pG200_1D.dat`: wavelengths are converted
