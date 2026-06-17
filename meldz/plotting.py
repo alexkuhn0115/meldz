@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pandas as pd
 
@@ -247,7 +249,7 @@ def _plot_corner_grid(draws, variables, title):
     return fig, axes
 
 
-def _apply_peak_xticks(ax, peaks, min_separation=0.08):
+def _apply_peak_xticks(ax, peaks, min_separation=0.08, fontsize=10.0):
     """Add posterior peak redshifts to the x-axis ticks and prune collisions."""
     from matplotlib.transforms import ScaledTranslation
 
@@ -265,7 +267,12 @@ def _apply_peak_xticks(ax, peaks, min_separation=0.08):
     tick_items.extend((float(peak), f"{float(peak):.3f}", True) for peak in peaks)
     tick_items = sorted(tick_items, key=lambda item: item[0])
     ax.set_xticks([item[0] for item in tick_items])
-    labels = ax.set_xticklabels([item[1] for item in tick_items], rotation=55.0, ha="right")
+    labels = ax.set_xticklabels(
+        [item[1] for item in tick_items],
+        rotation=55.0,
+        ha="right",
+        fontsize=fontsize,
+    )
 
     peak_indices = [i for i, item in enumerate(tick_items) if item[2]]
     clusters = []
@@ -472,6 +479,8 @@ def plot_redshift_eta_summary(
     draws = _as_frame(parameter_draws)
     posterior = _as_frame(fit_result["zeta_posterior"]).sort_values(zeta_col)
     hpd = _as_frame(fit_result["hpd_set"]).sort_values("lower").reset_index(drop=True)
+    n_hpd = len(hpd)
+    dense_hpd = n_hpd > 8
     if zeta_col not in draws.columns:
         raise ValueError(f"parameter_draws is missing '{zeta_col}'")
     if zeta_col not in posterior.columns or weight_col not in posterior.columns:
@@ -521,9 +530,16 @@ def plot_redshift_eta_summary(
     eta_abs = np.abs(summary["eta_mean"].to_numpy(float))
     max_eta = float(np.nanmax(eta_abs[active])) if np.any(active) else 1.0
     if size_by == "eta":
-        sizes = np.where(active, 14.0 + 170.0 * np.clip(eta_abs / max_eta, 0.0, 1.0), 36.0)
+        active_base = 11.0 if dense_hpd else 14.0
+        active_scale = 125.0 if dense_hpd else 170.0
+        inactive_size = 28.0 if dense_hpd else 36.0
+        sizes = np.where(
+            active,
+            active_base + active_scale * np.clip(eta_abs / max_eta, 0.0, 1.0),
+            inactive_size,
+        )
     else:
-        sizes = np.where(active, 58.0, 32.0)
+        sizes = np.where(active, 44.0 if dense_hpd else 58.0, 24.0 if dense_hpd else 32.0)
 
     plt = _get_pyplot()
     fig, axes = plt.subplots(
@@ -551,7 +567,7 @@ def plot_redshift_eta_summary(
     for row in hpd.itertuples(index=False):
         ax_post.axvspan(float(row.lower), float(row.upper), color="#d9edf7", alpha=0.45, linewidth=0)
         ax_eta.axvspan(float(row.lower), float(row.upper), color="#d9edf7", alpha=0.22, linewidth=0)
-    ax_post.set_ylabel("Posterior mass")
+    ax_post.set_ylabel("Posterior\ndensity")
     ax_post.tick_params(axis="x", labelbottom=False)
 
     inactive_points = summary.loc[~active]
@@ -587,6 +603,36 @@ def plot_redshift_eta_summary(
             linewidths=0.45,
         )
 
+    sampled_regions = set(summary["hpd_region"].astype(int)) if len(summary) else set()
+    missing_regions = [
+        (i + 1, 0.5 * (float(row["lower"]) + float(row["upper"])))
+        for i, row in hpd.iterrows()
+        if i + 1 not in sampled_regions
+    ]
+    if missing_regions:
+        warnings.warn(
+            "Some HPD regions received no parameter draws; hollow markers show "
+            "redshift regions whose eta summaries are unavailable. Increase the "
+            "number of posterior parameter draws to resolve these regions.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+        x_missing = []
+        y_missing = []
+        for _region, center in missing_regions:
+            x_missing.extend([center] * len(line_labels))
+            y_missing.extend(np.arange(len(line_labels), dtype=float))
+        missing = ax_eta.scatter(
+            x_missing,
+            y_missing,
+            s=10.0 if dense_hpd else 13.0,
+            facecolors="none",
+            edgecolors="0.52",
+            linewidths=0.60,
+            alpha=0.50,
+        )
+        missing.set_gid("unsampled-hpd-region")
+
     ax_eta.set_yticks(np.arange(len(line_labels)))
     ax_eta.set_yticklabels(line_labels)
     ax_eta.set_xlabel("Redshift")
@@ -603,7 +649,7 @@ def plot_redshift_eta_summary(
             local_indices = np.flatnonzero(in_region)
             peak_index = local_indices[int(np.argmax(weights[local_indices]))]
             peak_zeta.append(float(zeta[peak_index]))
-        _apply_peak_xticks(ax_eta, peak_zeta)
+        _apply_peak_xticks(ax_eta, peak_zeta, fontsize=8.0 if dense_hpd else 10.0)
     fig.align_ylabels(axes)
     if colorbar_location == "bottom":
         fig.subplots_adjust(left=0.13, right=0.98, bottom=0.22)

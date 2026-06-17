@@ -713,7 +713,7 @@ class StructuralParityTests(unittest.TestCase):
         fig, axes = meldz.plot_redshift_eta_summary(draws, fit)
 
         self.assertEqual(len(axes), 2)
-        self.assertEqual(axes[0].get_ylabel(), "Posterior mass")
+        self.assertEqual(axes[0].get_ylabel(), "Posterior\ndensity")
         self.assertEqual(axes[1].get_xlabel(), "Redshift")
         self.assertEqual(axes[1].get_ylabel(), "Emission line")
         plt.close(fig)
@@ -765,7 +765,7 @@ class StructuralParityTests(unittest.TestCase):
         )
 
         self.assertEqual(axes[0].get_yscale(), "log")
-        self.assertEqual(axes[0].get_ylabel(), "Posterior mass")
+        self.assertEqual(axes[0].get_ylabel(), "Posterior\ndensity")
         self.assertEqual(axes[0].lines[0].get_drawstyle(), "steps-mid")
         self.assertEqual(fig.axes[-1].get_ylabel(), "eta")
         self.assertGreater(len(axes[1].collections), 0)
@@ -790,6 +790,54 @@ class StructuralParityTests(unittest.TestCase):
             if text.get_gid() == "hpd-peak-label"
         ]
         self.assertEqual(peak_labels, [])
+        plt.close(fig)
+
+    def test_redshift_eta_summary_marks_hpd_regions_without_draws(self):
+        import warnings
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        import meldz
+
+        draws = pd.DataFrame(
+            {
+                "zeta": [1.0, 1.01, 3.8, 3.81],
+                "eta:OII": [0.0, 0.0, 0.04, 0.05],
+                "eta:Halpha": [0.10, 0.12, 0.0, 0.0],
+            }
+        )
+        fit = {
+            "zeta_posterior": pd.DataFrame(
+                {
+                    "zeta": [1.0, 1.01, 2.0, 3.8, 3.81],
+                    "post_weight": [0.01, 0.01, 0.001, 0.4895, 0.4895],
+                }
+            ),
+            "hpd_set": pd.DataFrame(
+                {
+                    "lower": [0.99, 1.99, 3.79],
+                    "upper": [1.02, 2.01, 3.82],
+                    "mass": [0.02, 0.001, 0.979],
+                }
+            ),
+        }
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            fig, axes = meldz.plot_redshift_eta_summary(draws, fit)
+
+        empty_collections = [
+            collection
+            for collection in axes[1].collections
+            if collection.get_gid() == "unsampled-hpd-region"
+        ]
+        self.assertEqual(len(empty_collections), 1)
+        offsets = empty_collections[0].get_offsets()
+        self.assertEqual(len(offsets), 2)
+        self.assertTrue(np.allclose(offsets[:, 0], 2.0))
+        messages = [str(warning.message) for warning in caught]
+        self.assertTrue(any("HPD regions" in message and "no parameter draws" in message for message in messages))
         plt.close(fig)
 
     def test_mode_corner_plot_returns_mode_specific_figures(self):
