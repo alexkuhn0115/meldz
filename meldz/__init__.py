@@ -22,6 +22,13 @@ from meldz.model import (
     summarize_param_grid,
     truncated_mvn_mean,
 )
+from meldz.io import (
+    load_prepared_spectrum,
+    object_id_from_jwst_dat,
+    prepare_jwst_dat_batch,
+    read_jwst_dat,
+    read_redshift_table,
+)
 from meldz.plotting import (
     plot_fitted_spectrum,
     plot_eta_activation,
@@ -50,8 +57,10 @@ __all__ = [
     "fit",
     "fit_linedet_grid",
     "hpd_grid_multimodal",
+    "load_prepared_spectrum",
     "load_hyperparams_from_fixture",
     "make_alt_context",
+    "object_id_from_jwst_dat",
     "plot_eta_activation",
     "plot_fitted_spectrum",
     "plot_mode_corners",
@@ -61,6 +70,9 @@ __all__ = [
     "plot_redshift_eta_summary",
     "plot_spectrum",
     "posterior_predictive_summary",
+    "prepare_jwst_dat_batch",
+    "read_jwst_dat",
+    "read_redshift_table",
     "sample_posterior_parameters",
     "sample_posterior_predictive",
     "summarize_param_grid",

@@ -80,6 +80,43 @@ number of workers explicitly. When `--n-jobs > 1`, the example defaults to
 worker. For a quick syntax check only, use `--grid smoke`; that option uses a
 restricted fixture grid and should not be treated as a scientific fit.
 
+## Preparing Raw JWST `.dat` Spectra
+
+The repository includes three raw `.dat` example spectra under
+`examples/raw_jwst_dat/`. To run the same preprocessing path a user would use
+for new data:
+
+```bash
+python3 scripts/prepare_jwst_dat.py \
+  --data-dir examples/raw_jwst_dat \
+  --redshifts examples/raw_jwst_dat/redshifts.dat \
+  --output outputs/prepared_example_spectra.csv
+```
+
+This follows the public R preprocessing script for manuscript-format JWST files
+named like `Par028_00004.specG115pG150pG200_1D.dat`: wavelengths are converted
+from Angstroms to microns, and flux/error values are multiplied by `1e20`. The
+object ID is parsed from the filename and optional astronomer redshifts are
+merged from `redshifts.dat`.
+
+For private data, the safest pattern is to keep the raw files outside the
+MELDz repository and pass their existing paths directly:
+
+```bash
+python3 scripts/prepare_jwst_dat.py \
+  --data-dir /path/to/private/dat_files \
+  --redshifts /path/to/private/redshifts.dat \
+  --output outputs/my_prepared_spectra.csv
+```
+
+Then load one object in Python:
+
+```python
+import meldz
+
+data = meldz.load_prepared_spectrum("outputs/my_prepared_spectra.csv", "00004")
+```
+
 ## Python API
 
 The canonical Python entry point is:

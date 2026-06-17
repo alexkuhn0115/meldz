@@ -2,6 +2,7 @@ import unittest
 import inspect
 import math
 import subprocess
+import tempfile
 from unittest.mock import patch
 from pathlib import Path
 import sys
@@ -125,8 +126,10 @@ class StructuralParityTests(unittest.TestCase):
             "fit",
             "fit_linedet_grid",
             "hpd_grid_multimodal",
+            "load_prepared_spectrum",
             "load_hyperparams_from_fixture",
             "make_alt_context",
+            "object_id_from_jwst_dat",
             "plot_eta_activation",
             "plot_fitted_spectrum",
             "plot_mode_corners",
@@ -136,6 +139,9 @@ class StructuralParityTests(unittest.TestCase):
             "plot_redshift_eta_summary",
             "plot_spectrum",
             "posterior_predictive_summary",
+            "prepare_jwst_dat_batch",
+            "read_jwst_dat",
+            "read_redshift_table",
             "sample_posterior_parameters",
             "sample_posterior_predictive",
             "summarize_param_grid",
@@ -191,6 +197,47 @@ class StructuralParityTests(unittest.TestCase):
                     expected_d = pd.read_csv(constraints_dir / f"{key}_offset.csv")["d"].to_numpy(float)
                     np.testing.assert_allclose(got_D, expected_D)
                     np.testing.assert_allclose(got_d, expected_d)
+
+    def test_jwst_dat_reader_matches_r_preprocessing_scales(self):
+        import meldz
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "Par028_00476.specG115pG150pG200_1D.dat"
+            path.write_text(
+                "wave,flux,error\n"
+                "10000,1e-20,2e-20\n"
+                "12500,-3e-20,4e-20\n"
+            )
+
+            got = meldz.read_jwst_dat(path)
+
+        self.assertEqual(got["object_id"].unique().tolist(), ["00476"])
+        np.testing.assert_allclose(got["wavelength"], [1.0, 1.25])
+        np.testing.assert_allclose(got["flux"], [1.0, -3.0])
+        np.testing.assert_allclose(got["err"], [2.0, 4.0])
+
+    def test_jwst_batch_preparation_merges_redshift_metadata(self):
+        import meldz
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Par028_00004.specG115pG150pG200_1D.dat").write_text(
+                "wave,flux,error\n10000,1e-20,2e-20\n"
+            )
+            (root / "Par028_00476.specG115pG150pG200_1D.dat").write_text(
+                "wave,flux,error\n11000,3e-20,4e-20\n"
+            )
+            redshifts = root / "redshifts.dat"
+            redshifts.write_text("full_objid,redshift\n4,1.23\n")
+
+            batch = meldz.prepare_jwst_dat_batch(root, redshifts=redshifts)
+            out = root / "prepared.csv"
+            batch.to_csv(out, index=False)
+            one = meldz.load_prepared_spectrum(out, "00004")
+
+        self.assertEqual(batch["object_id"].tolist(), ["00004", "00476"])
+        self.assertAlmostEqual(float(one.iloc[0]["redshift"]), 1.23)
+        self.assertTrue(np.isnan(batch.loc[batch["object_id"] == "00476", "redshift"]).iloc[0])
 
     def test_background_basis_matches_r_fixture(self):
         for spec_name in SPEC_NAMES:
