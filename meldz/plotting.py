@@ -177,6 +177,184 @@ def plot_posterior_predictive(
     return fig, ax
 
 
+def _top_zeta_modes(zeta_posterior, n_modes):
+    frame = _as_frame(zeta_posterior).sort_values("zeta").reset_index(drop=True)
+    zeta = frame["zeta"].to_numpy(float)
+    weights = frame["post_weight"].to_numpy(float)
+    weights = weights / np.sum(weights)
+    peaks = []
+    for i in range(len(frame)):
+        left_ok = i == 0 or weights[i] >= weights[i - 1]
+        right_ok = i == len(frame) - 1 or weights[i] >= weights[i + 1]
+        if left_ok and right_ok:
+            peaks.append((i, zeta[i], weights[i]))
+    peaks = sorted(peaks, key=lambda item: item[2], reverse=True)
+    return peaks[:n_modes], len(peaks)
+
+
+def _mode_corner_variables(draws, max_eta, include_delta=True):
+    eta_cols = [col for col in draws.columns if str(col).startswith("eta:")]
+    eta_cols = [
+        col for col in eta_cols
+        if np.isfinite(draws[col].to_numpy(float)).any()
+    ]
+    eta_cols = sorted(
+        eta_cols,
+        key=lambda col: np.nanmean(np.abs(draws[col].to_numpy(float))),
+        reverse=True,
+    )[:max_eta]
+    variables = ["zeta"]
+    if include_delta:
+        variables.append("delta")
+    variables.extend(eta_cols)
+    return variables
+
+
+def _plot_corner_grid(draws, variables, title):
+    plt = _get_pyplot()
+    n_vars = len(variables)
+    fig, axes = plt.subplots(
+        n_vars,
+        n_vars,
+        figsize=(max(4.0, 1.8 * n_vars), max(4.0, 1.8 * n_vars)),
+        squeeze=False,
+    )
+    labels = [var.replace("eta:", "") for var in variables]
+    for row, yvar in enumerate(variables):
+        for col, xvar in enumerate(variables):
+            ax = axes[row, col]
+            if row == col:
+                values = draws[xvar].to_numpy(float)
+                values = values[np.isfinite(values)]
+                ax.hist(values, bins=min(24, max(6, values.size // 2)), color="0.75", edgecolor="black")
+            elif row > col:
+                pair = draws[[xvar, yvar]].dropna()
+                ax.scatter(pair[xvar], pair[yvar], s=8, color="black", alpha=0.45, linewidths=0)
+            else:
+                ax.axis("off")
+
+            if row == n_vars - 1:
+                ax.set_xlabel(labels[col], fontsize=8)
+            else:
+                ax.set_xticklabels([])
+            if col == 0 and row > 0:
+                ax.set_ylabel(labels[row], fontsize=8)
+            elif col != 0:
+                ax.set_yticklabels([])
+            ax.tick_params(labelsize=7)
+    fig.suptitle(title, fontsize=10)
+    fig.tight_layout()
+    return fig, axes
+
+
+def plot_posterior_corner(
+    parameter_draws,
+    variables=None,
+    max_eta=6,
+    include_delta=False,
+    title="Posterior corner",
+):
+    """Plot a compact corner plot from posterior parameter draws.
+
+    By default the automatic variable selection shows ``zeta`` and the largest
+    eta coordinates, omitting grid-valued ``delta`` unless requested.
+    """
+    draws = _as_frame(parameter_draws)
+    if variables is None:
+        variables = _mode_corner_variables(
+            draws,
+            max_eta=max_eta,
+            include_delta=include_delta,
+        )
+    missing = [var for var in variables if var not in draws.columns]
+    if missing:
+        raise ValueError(f"parameter_draws is missing columns: {missing}")
+    return _plot_corner_grid(draws[variables], variables, title)
+
+
+def plot_mode_corners(
+    parameter_draws,
+    fit_result,
+    n_modes=2,
+    zeta_window=0.025,
+    max_eta=4,
+    min_draws=5,
+    mode_source="hpd",
+):
+    """Plot separate corner plots for the largest redshift posterior regions."""
+    draws = _as_frame(parameter_draws)
+    regions = []
+    if mode_source == "hpd" and "hpd_set" in fit_result:
+        hpd = _as_frame(fit_result["hpd_set"]).sort_values("mass", ascending=False)
+        for row in hpd.head(n_modes).itertuples(index=False):
+            lower = float(row.lower)
+            upper = float(row.upper)
+            mass = float(row.mass)
+            regions.append(
+                {
+                    "lower": lower,
+                    "upper": upper,
+                    "center": 0.5 * (lower + upper),
+                    "mass": mass,
+                }
+            )
+    else:
+        modes, _n_available_modes = _top_zeta_modes(fit_result["zeta_posterior"], n_modes)
+        for _idx, mode_zeta, _peak_weight in modes:
+            lower = float(mode_zeta - zeta_window)
+            upper = float(mode_zeta + zeta_window)
+            zeta_posterior = fit_result["zeta_posterior"]
+            mass = float(
+                zeta_posterior.loc[
+                    (zeta_posterior["zeta"].to_numpy(float) >= lower)
+                    & (zeta_posterior["zeta"].to_numpy(float) <= upper),
+                    "post_weight",
+                ].sum()
+            )
+            regions.append(
+                {
+                    "lower": lower,
+                    "upper": upper,
+                    "center": float(mode_zeta),
+                    "mass": mass,
+                }
+            )
+    if not regions:
+        raise ValueError("fit_result does not contain any redshift posterior regions")
+    outside_selected_mass = max(0.0, 1.0 - float(np.sum([region["mass"] for region in regions])))
+
+    out = []
+    for rank, region in enumerate(regions, start=1):
+        mode_mask = (
+            (draws["zeta"].to_numpy(float) >= region["lower"])
+            & (draws["zeta"].to_numpy(float) <= region["upper"])
+        )
+        mode_draws = draws.loc[mode_mask].reset_index(drop=True)
+        if len(mode_draws) < min_draws:
+            continue
+        variables = _mode_corner_variables(mode_draws, max_eta=max_eta)
+        omitted_text = f"; outside selected windows={outside_selected_mass:.3g}"
+        title = (
+            f"HPD region {rank}: z in [{region['lower']:.3f}, {region['upper']:.3f}], "
+            f"mass={region['mass']:.3g}, "
+            f"draws={len(mode_draws)}{omitted_text}"
+        )
+        fig, axes = _plot_corner_grid(mode_draws[variables], variables, title)
+        out.append(
+            {
+                "fig": fig,
+                "axes": axes,
+                "mode_zeta": float(region["center"]),
+                "zeta_lower": float(region["lower"]),
+                "zeta_upper": float(region["upper"]),
+                "mode_mass": float(region["mass"]),
+                "n_draws": int(len(mode_draws)),
+                "variables": variables,
+            }
+        )
+    return out
+
+
 def plot_fitted_spectrum(
     data,
     fit_result,

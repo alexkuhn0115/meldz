@@ -1061,6 +1061,110 @@ def sample_truncated_mvn_linear(
     return np.asarray(samples[:n])
 
 
+def _eta_column_names(labels):
+    counts = {}
+    names = []
+    for label in labels:
+        label = str(label)
+        counts[label] = counts.get(label, 0) + 1
+        suffix = "" if counts[label] == 1 else f"#{counts[label]}"
+        names.append(f"eta:{label}{suffix}")
+    return names
+
+
+def sample_posterior_parameters(
+    y,
+    hyperparams,
+    fit_result,
+    n=5000,
+    seed=1,
+    inactive_value=np.nan,
+    include_fixed_companions=False,
+):
+    """Draw posterior samples of redshift, line width, and line intensities.
+
+    The grid posterior supplies ``zeta`` and ``delta``. Conditional eta draws
+    are sampled from the truncated normal posterior at each sampled grid point.
+    Set ``inactive_value=0.0`` for global diagnostic plots where inactive lines
+    should appear as point masses at zero.
+    """
+    rng = np.random.default_rng(seed)
+    y = np.asarray(y, dtype=float)
+    null_model = fit_result["null_model"]
+    sigma2 = fit_result["sigma2"]
+
+    param_grid = fit_result["param_grid"]
+    log_joint = param_grid["log_joint"].to_numpy(float)
+    weights = np.exp(log_joint - logsumexp(log_joint))
+    sample_idx = rng.choice(np.arange(len(param_grid)), size=n, replace=True, p=weights)
+    sampled_grid = param_grid.iloc[sample_idx][["zeta", "delta"]].reset_index(drop=True)
+    draws = pd.DataFrame(
+        {
+            "draw": np.arange(n, dtype=int),
+            "zeta": sampled_grid["zeta"].to_numpy(float),
+            "delta": sampled_grid["delta"].to_numpy(float),
+        }
+    )
+    all_eta_cols = _eta_column_names(hyperparams.lines)
+    free_mask = np.zeros(len(all_eta_cols), dtype=bool)
+    free_mask[np.asarray(hyperparams.lab_free_ind, dtype=int) - 1] = True
+    eta_draw_cols = all_eta_cols if include_fixed_companions else [
+        col for col, is_free in zip(all_eta_cols, free_mask) if is_free
+    ]
+    for col in eta_draw_cols:
+        draws[col] = inactive_value
+
+    alt_context = make_alt_context(y, hyperparams, null_model, sigma2)
+    grouped = sampled_grid.groupby(["zeta", "delta"], sort=False).indices
+    for (zeta, delta), indices in grouped.items():
+        zeta = float(zeta)
+        delta = float(delta)
+        alt = compute_alt_loge_point(
+            y,
+            hyperparams,
+            zeta=zeta,
+            delta=delta,
+            null_model=null_model,
+            sigma2=sigma2,
+            alt_context=alt_context,
+        )
+        curr_eta = sample_truncated_mvn_linear(
+            rng,
+            alt["mean_post"],
+            alt["Sigma_post"],
+            alt["D"],
+            alt["d"],
+            n=len(indices),
+        )
+        active_obj = get_active(hyperparams.lambdas, np.array([zeta]), hyperparams)
+        active = active_obj["active"].ravel().astype(bool)
+        active_free_idx = np.where(active)[0]
+        eta_cols = [all_eta_cols[i] for i in active_free_idx]
+        for local_i, draw_i in enumerate(indices):
+            draws.loc[draw_i, eta_cols] = curr_eta[local_i]
+
+        if include_fixed_companions:
+            active_star = active_obj["active_star"].ravel().astype(bool)
+            fixed_idx = np.where(
+                active_star
+                & ~active
+                & (np.asarray(hyperparams.eta_fac, dtype=float) != 0.0)
+            )[0]
+            for j in fixed_idx:
+                source = j - 1
+                if source < 0 or source >= len(all_eta_cols):
+                    continue
+                source_col = all_eta_cols[source]
+                fixed_col = all_eta_cols[j]
+                if source_col in draws.columns and fixed_col in draws.columns:
+                    draws.loc[indices, fixed_col] = (
+                        float(hyperparams.eta_fac[j])
+                        * draws.loc[indices, source_col].to_numpy(float)
+                    )
+
+    return draws
+
+
 def sample_posterior_predictive(y, hyperparams, fit_result, n=5000, seed=1):
     rng = np.random.default_rng(seed)
     y = np.asarray(y, dtype=float)

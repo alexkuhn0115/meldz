@@ -6,6 +6,7 @@ __pycache__/
 .ruff_cache/
 .coverage
 htmlcov/
+.matplotlib-cache/
 
 # Local environments and build outputs
 .venv/

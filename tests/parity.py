@@ -24,6 +24,7 @@ from meldz.model import (
     make_background_basis,
     hpd_grid_multimodal,
     posterior_predictive_summary,
+    sample_posterior_parameters,
     sample_posterior_predictive,
     summarize_param_grid,
 )
@@ -121,10 +122,13 @@ class StructuralParityTests(unittest.TestCase):
             "load_hyperparams_from_fixture",
             "make_alt_context",
             "plot_fitted_spectrum",
+            "plot_mode_corners",
+            "plot_posterior_corner",
             "plot_posterior_predictive",
             "plot_redshift_posterior",
             "plot_spectrum",
             "posterior_predictive_summary",
+            "sample_posterior_parameters",
             "sample_posterior_predictive",
             "summarize_param_grid",
             "truncated_mvn_mean",
@@ -482,6 +486,44 @@ class StructuralParityTests(unittest.TestCase):
         for column in ["wavelength", "flux", "median", "lower", "upper", "segment"]:
             self.assertIn(column, pred.columns)
 
+    def test_posterior_parameter_sampling_returns_grid_and_eta_draws(self):
+        spec_dir = FIXTURE_ROOT / "spec_00004"
+        hyperparams, _bg_basis = load_hyperparams_from_fixture(spec_dir)
+        data = pd.read_csv(spec_dir / "data.csv")
+        y = data["flux"].to_numpy(float)
+        summary = pd.read_csv(spec_dir / "summary.csv").iloc[0]
+        mode_grid = pd.read_csv(spec_dir / "mode_grid.csv")
+        fit = fit_linedet_grid(
+            y,
+            hyperparams,
+            zeta_grid=mode_grid["zeta"].drop_duplicates().to_numpy(float)[:3],
+            delta_grid=np.array([1.0, 1.5]),
+            sigma2=float(summary["sigma2"]),
+            zeta_resolution=0.001,
+            eta_moment_backend="truncnorm-package",
+        )
+
+        draws = sample_posterior_parameters(y, hyperparams, fit, n=12, seed=123)
+        global_draws = sample_posterior_parameters(
+            y,
+            hyperparams,
+            fit,
+            n=12,
+            seed=123,
+            inactive_value=0.0,
+            include_fixed_companions=True,
+        )
+
+        self.assertEqual(len(draws), 12)
+        self.assertIn("zeta", draws.columns)
+        self.assertIn("delta", draws.columns)
+        self.assertGreater(len([col for col in draws.columns if col.startswith("eta:")]), 0)
+        eta_cols = [col for col in global_draws.columns if col.startswith("eta:")]
+        self.assertGreater(len(eta_cols), 0)
+        self.assertFalse(global_draws[eta_cols].isna().any().any())
+        self.assertIn("eta:OII#2", global_draws.columns)
+        np.testing.assert_allclose(global_draws["eta:OII#2"], global_draws["eta:OII"])
+
     def test_public_plotting_helpers_return_matplotlib_objects(self):
         import matplotlib
 
@@ -522,6 +564,92 @@ class StructuralParityTests(unittest.TestCase):
         plt.close(fig1)
         plt.close(fig2)
         plt.close(fig3)
+
+    def test_global_posterior_corner_plot_accepts_selected_variables(self):
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        import meldz
+
+        draws = pd.DataFrame(
+            {
+                "zeta": [1.0, 1.1, 3.8, 3.9],
+                "delta": [1.0, 1.5, 1.0, 1.5],
+                "eta:OII": [0.0, 0.0, 0.04, 0.05],
+                "eta:Halpha": [0.10, 0.12, 0.0, 0.0],
+            }
+        )
+
+        fig, axes = meldz.plot_posterior_corner(
+            draws,
+            variables=["zeta", "eta:OII", "eta:Halpha"],
+        )
+
+        self.assertEqual(axes.shape, (3, 3))
+        plt.close(fig)
+
+    def test_global_posterior_corner_omits_delta_by_default(self):
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        import meldz
+
+        draws = pd.DataFrame(
+            {
+                "zeta": [1.0, 1.1, 3.8, 3.9],
+                "delta": [1.0, 1.5, 1.0, 1.5],
+                "eta:OII": [0.0, 0.0, 0.04, 0.05],
+                "eta:Halpha": [0.10, 0.12, 0.0, 0.0],
+            }
+        )
+
+        fig, axes = meldz.plot_posterior_corner(draws)
+
+        self.assertEqual(axes.shape, (3, 3))
+        self.assertNotEqual(axes[-1, 0].get_ylabel(), "delta")
+        plt.close(fig)
+
+    def test_mode_corner_plot_returns_mode_specific_figures(self):
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        import meldz
+
+        spec_dir = FIXTURE_ROOT / "spec_00004"
+        hyperparams, _bg_basis = load_hyperparams_from_fixture(spec_dir)
+        data = pd.read_csv(spec_dir / "data.csv")
+        y = data["flux"].to_numpy(float)
+        summary = pd.read_csv(spec_dir / "summary.csv").iloc[0]
+        mode_grid = pd.read_csv(spec_dir / "mode_grid.csv")
+        fit = fit_linedet_grid(
+            y,
+            hyperparams,
+            zeta_grid=mode_grid["zeta"].drop_duplicates().to_numpy(float)[:3],
+            delta_grid=np.array([1.0, 1.5]),
+            sigma2=float(summary["sigma2"]),
+            zeta_resolution=0.001,
+            eta_moment_backend="truncnorm-package",
+        )
+        draws = meldz.sample_posterior_parameters(y, hyperparams, fit, n=20, seed=321)
+        fit["hpd_set"] = pd.DataFrame(
+            {
+                "lower": [float(draws["zeta"].min()) - 0.001],
+                "upper": [float(draws["zeta"].max()) + 0.001],
+                "mass": [0.9],
+            }
+        )
+
+        mode_figs = meldz.plot_mode_corners(draws, fit, n_modes=1, max_eta=2)
+
+        self.assertEqual(len(mode_figs), 1)
+        self.assertIn("fig", mode_figs[0])
+        self.assertIn("zeta_lower", mode_figs[0])
+        self.assertAlmostEqual(mode_figs[0]["mode_mass"], 0.9)
+        self.assertGreater(len(mode_figs[0]["fig"].axes), 0)
+        plt.close(mode_figs[0]["fig"])
 
     def test_fitted_spectrum_plot_uses_constrained_fit_and_line_labels(self):
         import matplotlib
