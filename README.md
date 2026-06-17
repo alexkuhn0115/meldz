@@ -45,6 +45,39 @@ conda env update -f environment-validation-r.yml
 python3 -m pip install -e ".[r]"
 ```
 
+## Quickstart Example
+
+Run one bundled spectrum end to end:
+
+```bash
+python3 examples/fit_and_plot_fixture.py \
+  --spectrum spec_00004 \
+  --grid full \
+  --n-jobs auto \
+  --output-dir outputs/example_fit
+```
+
+This writes a compact analysis bundle under
+`outputs/example_fit/spec_00004/`:
+
+```text
+fit_summary.csv
+hpd_set.csv
+zeta_posterior.csv
+posterior_predictive_summary.csv
+posterior_parameter_draws.csv
+observed_spectrum.png
+map_fit.png
+posterior_predictive.png
+redshift_eta_summary.png
+```
+
+The default example uses the full redshift grid and parallelizes over available
+cores with `--n-jobs auto`. Pass an integer such as `--n-jobs 8` to control the
+number of workers explicitly. For a quick syntax check only, use `--grid smoke`;
+that option uses a restricted fixture grid and should not be treated as a
+scientific fit.
+
 ## Python API
 
 The canonical Python entry point is:
@@ -76,7 +109,16 @@ Basic matplotlib helpers are exported for immediate visual checks:
 fig, ax = meldz.plot_spectrum(data)
 fig, ax = meldz.plot_fitted_spectrum(data, result, hyperparams)
 fig, ax = meldz.plot_redshift_posterior(result["zeta_posterior"])
+draws = meldz.sample_posterior_predictive(y, hyperparams, result)
+predictive_summary = meldz.posterior_predictive_summary(data, draws)
 fig, ax = meldz.plot_posterior_predictive(predictive_summary)
+parameter_draws = meldz.sample_posterior_parameters(
+    y,
+    hyperparams,
+    result,
+    inactive_value=0.0,
+    include_fixed_companions=True,
+)
 fig, axes = meldz.plot_redshift_eta_summary(parameter_draws, result)
 ```
 
@@ -123,14 +165,15 @@ Run the full-grid reproducible example for one spectrum:
 python3 scripts/run_reproducible_examples.py \
   --spectra spec_00004 \
   --grid full \
-  --n-jobs 1 \
+  --n-jobs 8 \
   --eta-moment-backend truncnorm-package \
   --output outputs/python_full_grid_spec_00004.csv \
   --posterior-output outputs/python_full_grid_spec_00004_posterior.csv \
   --agreement-output outputs/python_full_grid_spec_00004_agreement.csv
 ```
 
-Use `--n-jobs 8 --blas-threads 1` for a parallel grid run on an 8-core machine.
+Use `--blas-threads 1` if your BLAS/LAPACK setup also tries to use multiple
+threads inside each worker.
 
 For more detail, see `docs/validation.md`.
 

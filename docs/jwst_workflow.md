@@ -22,6 +22,25 @@ the manuscript model. The validation fixtures under
 `validation/parity/fixtures` show the flat CSV representation used for parity
 checks.
 
+## End-To-End Example
+
+The quickest way to see the complete workflow is:
+
+```bash
+python3 examples/fit_and_plot_fixture.py \
+  --spectrum spec_00004 \
+  --grid full \
+  --n-jobs auto \
+  --output-dir outputs/example_fit
+```
+
+This reads one bundled spectrum, estimates the default plug-in `sigma2`, fits
+the redshift and line-width grid, writes posterior summary CSVs, and creates
+the observed-spectrum, MAP-fit, posterior-predictive, and redshift/eta summary
+plots. `--n-jobs auto` uses the available cores conservatively; pass an integer
+such as `--n-jobs 8` to control parallelism explicitly. Use `--grid smoke` only
+for a quick syntax check, not as a scientific fit.
+
 ## Defaults
 
 The manuscript JWST hyperparameters are treated as the reference default setup.
@@ -87,6 +106,25 @@ For posterior predictive checks:
 draws = meldz.sample_posterior_predictive(y, hyperparams, result)
 predictive = meldz.posterior_predictive_summary(data, draws)
 fig, ax = meldz.plot_posterior_predictive(predictive)
+```
+
+For a compact view of multimodal redshift support and the corresponding line
+configurations:
+
+```python
+parameter_draws = meldz.sample_posterior_parameters(
+    y,
+    hyperparams,
+    result,
+    inactive_value=0.0,
+    include_fixed_companions=True,
+)
+fig, axes = meldz.plot_redshift_eta_summary(
+    parameter_draws,
+    result,
+    prob_scale="log",
+    cmap="gray_r",
+)
 ```
 
 If matplotlib is not already installed, use:

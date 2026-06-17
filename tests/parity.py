@@ -1,6 +1,7 @@
 import unittest
 import inspect
 import math
+import subprocess
 from pathlib import Path
 import sys
 
@@ -581,6 +582,23 @@ class StructuralParityTests(unittest.TestCase):
         plt.close(fig1)
         plt.close(fig2)
         plt.close(fig3)
+
+    def test_end_to_end_example_script_has_help(self):
+        completed = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "examples" / "fit_and_plot_fixture.py"),
+                "--help",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+        self.assertIn("end-to-end MELDz fit", completed.stdout)
+        self.assertIn("--grid", completed.stdout)
+        self.assertIn("full", completed.stdout)
+        self.assertIn("smoke", completed.stdout)
 
     def test_posterior_predictive_plot_defaults_to_greyscale_with_color_override(self):
         import matplotlib
