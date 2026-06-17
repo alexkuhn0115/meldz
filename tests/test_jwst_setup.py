@@ -95,6 +95,29 @@ class JWSTSetupTests(unittest.TestCase):
 
         np.testing.assert_allclose(setup.hyperparams.err, [0.2, 0.3])
 
+    def test_load_prepared_spectrum_preserves_zero_padded_object_ids(self):
+        prepared = meldz.prepare_jwst_dat_batch(
+            ROOT / "examples" / "raw_jwst_dat",
+            redshifts=ROOT / "examples" / "raw_jwst_dat" / "redshifts.dat",
+        )
+        path = ROOT / "outputs" / "test_prepared_roundtrip.csv"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        prepared.to_csv(path, index=False, float_format="%.17g")
+
+        raw_roundtrip = pd.read_csv(path)
+        self.assertTrue(np.issubdtype(raw_roundtrip["object_id"].dtype, np.integer))
+
+        loaded = meldz.load_prepared_spectrum(path, "00004")
+        expected = prepared.loc[prepared["object_id"] == "00004"].reset_index(drop=True)
+
+        self.assertEqual(loaded["object_id"].unique().tolist(), ["00004"])
+        self.assertEqual(len(loaded), 235)
+        for col in ["wavelength", "flux", "err", "redshift"]:
+            np.testing.assert_array_equal(
+                loaded[col].to_numpy(float),
+                expected[col].to_numpy(float),
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

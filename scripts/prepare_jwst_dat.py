@@ -41,7 +41,7 @@ def main():
     args = parse_args()
     prepared = meldz.prepare_jwst_dat_batch(args.data_dir, redshifts=args.redshifts)
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    prepared.to_csv(args.output, index=False)
+    prepared.to_csv(args.output, index=False, float_format="%.17g")
     n_objects = prepared["object_id"].nunique()
     print(f"Wrote {len(prepared)} rows for {n_objects} spectra to {args.output}")
 

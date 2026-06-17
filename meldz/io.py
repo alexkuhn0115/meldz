@@ -78,7 +78,10 @@ def prepare_jwst_dat_batch(data_dir, redshifts=None):
 def load_prepared_spectrum(path, object_id):
     """Load one object from a prepared long-form spectrum CSV."""
     object_id = f"{int(object_id):05d}" if str(object_id).isdigit() else str(object_id)
-    spectra = pd.read_csv(path, dtype={"object_id": str})
+    spectra = pd.read_csv(path, dtype={"object_id": str}, float_precision="round_trip")
+    spectra["object_id"] = spectra["object_id"].map(
+        lambda value: f"{int(value):05d}" if str(value).isdigit() else str(value)
+    )
     out = spectra.loc[spectra["object_id"] == object_id].copy()
     if out.empty:
         raise KeyError(f"object_id {object_id} was not found in {path}")
