@@ -131,6 +131,7 @@ class StructuralParityTests(unittest.TestCase):
             "plot_posterior_corner",
             "plot_posterior_predictive",
             "plot_redshift_posterior",
+            "plot_redshift_eta_summary",
             "plot_spectrum",
             "posterior_predictive_summary",
             "sample_posterior_parameters",
@@ -678,6 +679,52 @@ class StructuralParityTests(unittest.TestCase):
         self.assertEqual(ax.get_xlabel(), "HPD redshift region")
         self.assertEqual(len(ax.get_xticks()), 2)
         plt.close(fig)
+
+    def test_redshift_eta_summary_plot_aligns_posterior_and_activation_axes(self):
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        import meldz
+
+        draws = pd.DataFrame(
+            {
+                "zeta": [1.0, 1.01, 3.8, 3.81],
+                "eta:OII": [0.0, 0.0, 0.04, 0.05],
+                "eta:Halpha": [0.10, 0.12, 0.0, 0.0],
+            }
+        )
+        fit = {
+            "zeta_posterior": pd.DataFrame(
+                {
+                    "zeta": [1.0, 1.01, 3.8, 3.81],
+                    "post_weight": [0.2, 0.2, 0.3, 0.3],
+                }
+            ),
+            "hpd_set": pd.DataFrame(
+                {
+                    "lower": [0.99, 3.79],
+                    "upper": [1.02, 3.82],
+                    "mass": [0.4, 0.6],
+                }
+            ),
+        }
+
+        fig, axes = meldz.plot_redshift_eta_summary(draws, fit)
+
+        self.assertEqual(len(axes), 2)
+        self.assertEqual(axes[0].get_ylabel(), "Posterior mass")
+        self.assertEqual(axes[1].get_xlabel(), "Redshift")
+        self.assertEqual(axes[1].get_ylabel(), "Emission line")
+        plt.close(fig)
+
+    def test_redshift_eta_summary_uses_fixed_bubble_size_by_default(self):
+        import inspect
+        import meldz
+
+        signature = inspect.signature(meldz.plot_redshift_eta_summary)
+
+        self.assertEqual(signature.parameters["size_by"].default, "fixed")
 
     def test_mode_corner_plot_returns_mode_specific_figures(self):
         import matplotlib

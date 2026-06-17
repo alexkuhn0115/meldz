@@ -77,12 +77,14 @@ fig, ax = meldz.plot_spectrum(data)
 fig, ax = meldz.plot_fitted_spectrum(data, result, hyperparams)
 fig, ax = meldz.plot_redshift_posterior(result["zeta_posterior"])
 fig, ax = meldz.plot_posterior_predictive(predictive_summary)
+fig, axes = meldz.plot_redshift_eta_summary(parameter_draws, result)
 ```
 
 `plot_spectrum` shows the reported-error envelope by default. `plot_fitted_spectrum`
 omits that envelope by default, groups close line labels, and keeps fixed-ratio
 companion markers visible; pass `show_errors=True` to include the reported-error
-curves on the fitted plot.
+curves on the fitted plot. `plot_redshift_eta_summary` stacks the redshift
+marginal posterior over an HPD-grouped line-intensity activation map.
 
 If you installed into an environment without matplotlib, add the plotting
 extra:

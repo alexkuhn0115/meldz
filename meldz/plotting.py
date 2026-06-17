@@ -397,6 +397,137 @@ def plot_eta_activation(
     return fig, ax
 
 
+def plot_redshift_eta_summary(
+    parameter_draws,
+    fit_result,
+    eta_cols=None,
+    zeta_col="zeta",
+    weight_col="post_weight",
+    inactive_at=0.0,
+    active_tol=1.0e-12,
+    max_draws=5000,
+    seed=1,
+    size_by="fixed",
+):
+    """Stack the redshift marginal posterior over an HPD-grouped eta map."""
+    if size_by not in {"eta", "fixed"}:
+        raise ValueError("size_by must be 'eta' or 'fixed'")
+    if "zeta_posterior" not in fit_result or "hpd_set" not in fit_result:
+        raise ValueError("fit_result must contain 'zeta_posterior' and 'hpd_set'")
+
+    draws = _as_frame(parameter_draws)
+    posterior = _as_frame(fit_result["zeta_posterior"]).sort_values(zeta_col)
+    hpd = _as_frame(fit_result["hpd_set"]).sort_values("lower").reset_index(drop=True)
+    if zeta_col not in draws.columns:
+        raise ValueError(f"parameter_draws is missing '{zeta_col}'")
+    if zeta_col not in posterior.columns or weight_col not in posterior.columns:
+        raise ValueError("zeta_posterior must contain zeta and posterior weight columns")
+    if eta_cols is None:
+        eta_cols = [col for col in draws.columns if str(col).startswith("eta:")]
+    missing = [col for col in eta_cols if col not in draws.columns]
+    if missing:
+        raise ValueError(f"parameter_draws is missing columns: {missing}")
+    if not eta_cols:
+        raise ValueError("no eta columns were provided")
+
+    if len(draws) > max_draws:
+        draws = draws.sample(n=max_draws, random_state=seed).reset_index(drop=True)
+
+    long = draws[[zeta_col] + list(eta_cols)].melt(
+        id_vars=zeta_col,
+        var_name="line",
+        value_name="eta",
+    )
+    long = long.dropna(subset=[zeta_col, "eta"]).reset_index(drop=True)
+    long["line"] = long["line"].str.replace("eta:", "", regex=False)
+    line_labels = [str(col).replace("eta:", "") for col in eta_cols]
+    line_to_y = {line: i for i, line in enumerate(line_labels)}
+    long["y"] = long["line"].map(line_to_y).astype(float)
+    long["active"] = np.abs(long["eta"].to_numpy(float) - inactive_at) > active_tol
+    long["hpd_region"] = np.nan
+    long["hpd_center"] = np.nan
+    for i, row in hpd.iterrows():
+        in_region = (
+            (long[zeta_col].to_numpy(float) >= float(row["lower"]))
+            & (long[zeta_col].to_numpy(float) <= float(row["upper"]))
+        )
+        long.loc[in_region, "hpd_region"] = i + 1
+        long.loc[in_region, "hpd_center"] = 0.5 * (float(row["lower"]) + float(row["upper"]))
+    long = long.dropna(subset=["hpd_region", "hpd_center"]).reset_index(drop=True)
+
+    summary = (
+        long.groupby(["hpd_region", "hpd_center", "line", "y"], sort=False)
+        .agg(
+            active_prob=("active", "mean"),
+            eta_mean=("eta", "mean"),
+        )
+        .reset_index()
+    )
+    active = summary["active_prob"].to_numpy(float) > active_tol
+    eta_abs = np.abs(summary["eta_mean"].to_numpy(float))
+    max_eta = float(np.nanmax(eta_abs[active])) if np.any(active) else 1.0
+    if size_by == "eta":
+        sizes = np.where(active, 14.0 + 170.0 * np.clip(eta_abs / max_eta, 0.0, 1.0), 36.0)
+    else:
+        sizes = np.where(active, 58.0, 32.0)
+
+    plt = _get_pyplot()
+    fig, axes = plt.subplots(
+        2,
+        1,
+        figsize=(10.5, max(3.9, 0.24 * len(line_labels) + 1.75)),
+        sharex=True,
+        gridspec_kw={"height_ratios": [0.9, 2.45], "hspace": 0.05},
+    )
+    ax_post, ax_eta = axes
+
+    zeta = posterior[zeta_col].to_numpy(float)
+    weights = posterior[weight_col].to_numpy(float)
+    weights = weights / np.sum(weights)
+    ax_post.vlines(zeta, 0.0, weights, color="black", linewidth=0.9)
+    for row in hpd.itertuples(index=False):
+        ax_post.axvspan(float(row.lower), float(row.upper), color="#d9edf7", alpha=0.45, linewidth=0)
+        ax_eta.axvspan(float(row.lower), float(row.upper), color="#d9edf7", alpha=0.22, linewidth=0)
+    ax_post.set_ylabel("Posterior mass")
+    ax_post.tick_params(axis="x", labelbottom=False)
+    ymax = float(np.max(weights)) if weights.size else 1.0
+    ax_post.set_ylim(0.0, ymax * 1.08)
+
+    inactive_points = summary.loc[~active]
+    if len(inactive_points) > 0:
+        ax_eta.scatter(
+            inactive_points["hpd_center"],
+            inactive_points["y"],
+            s=sizes[~active],
+            color="0.82",
+            alpha=0.17,
+            linewidths=0,
+        )
+    active_points = summary.loc[active]
+    if len(active_points) > 0:
+        scatter = ax_eta.scatter(
+            active_points["hpd_center"],
+            active_points["y"],
+            s=sizes[active],
+            c=active_points["eta_mean"],
+            cmap="viridis",
+            alpha=0.72,
+            linewidths=0,
+        )
+        cbar = fig.colorbar(scatter, ax=axes, orientation="horizontal", pad=0.11, fraction=0.08)
+        cbar.set_label("eta")
+
+    ax_eta.set_yticks(np.arange(len(line_labels)))
+    ax_eta.set_yticklabels(line_labels)
+    ax_eta.set_xlabel("Redshift")
+    ax_eta.set_ylabel("Emission line")
+    ax_eta.grid(True, axis="x", color="#e6e6e6", linewidth=0.8)
+    ax_eta.set_axisbelow(True)
+    fig.align_ylabels(axes)
+    fig.subplots_adjust(left=0.13, right=0.98, bottom=0.22)
+    return fig, axes
+
+
 def plot_mode_corners(
     parameter_draws,
     fit_result,

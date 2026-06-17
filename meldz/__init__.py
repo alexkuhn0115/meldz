@@ -29,6 +29,7 @@ from meldz.plotting import (
     plot_posterior_corner,
     plot_posterior_predictive,
     plot_redshift_posterior,
+    plot_redshift_eta_summary,
     plot_spectrum,
 )
 
@@ -57,6 +58,7 @@ __all__ = [
     "plot_posterior_corner",
     "plot_posterior_predictive",
     "plot_redshift_posterior",
+    "plot_redshift_eta_summary",
     "plot_spectrum",
     "posterior_predictive_summary",
     "sample_posterior_parameters",
