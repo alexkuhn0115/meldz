@@ -138,8 +138,16 @@ def plot_posterior_predictive(
     lower_col="lower",
     upper_col="upper",
     segment_col="segment",
+    interval_color="0.70",
+    median_color="0.15",
+    point_color="black",
+    point_alpha=0.38,
+    point_edgecolor="none",
+    observed_style="points",
     ax=None,
 ):
+    if observed_style not in {"points", "step"}:
+        raise ValueError("observed_style must be 'points' or 'step'")
     frame = _as_frame(summary).sort_values(wavelength_col)
 
     plt = _get_pyplot()
@@ -154,23 +162,33 @@ def plot_posterior_predictive(
             group[wavelength_col].to_numpy(float),
             group[lower_col].to_numpy(float),
             group[upper_col].to_numpy(float),
-            color="skyblue",
+            color=interval_color,
             alpha=0.35,
             linewidth=0,
         )
         ax.plot(
             group[wavelength_col].to_numpy(float),
             group[median_col].to_numpy(float),
-            color="blue",
+            color=median_color,
             linewidth=1.5,
         )
-    ax.scatter(
-        frame[wavelength_col].to_numpy(float),
-        frame[flux_col].to_numpy(float),
-        color="black",
-        s=18,
-        zorder=3,
-    )
+    if observed_style == "points":
+        ax.scatter(
+            frame[wavelength_col].to_numpy(float),
+            frame[flux_col].to_numpy(float),
+            color=point_color,
+            edgecolors=point_edgecolor,
+            alpha=point_alpha,
+            s=18,
+            zorder=3,
+        )
+    else:
+        for _segment, group in groups:
+            x_flux, y_flux = _binned_step_xy(
+                group[wavelength_col].to_numpy(float),
+                group[flux_col].to_numpy(float),
+            )
+            ax.plot(x_flux, y_flux, color=point_color, alpha=0.78, linewidth=1.1, zorder=3)
     ax.set_xlabel("Observed wavelength (um)")
     ax.set_ylabel("Flux")
     ax.grid(True, which="major", color="#e6e6e6", linewidth=1.0)

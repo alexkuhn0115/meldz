@@ -63,6 +63,11 @@ def parse_args():
         default=ROOT / "outputs" / "posterior_predictive_examples",
         help="Directory for one PNG per spectrum.",
     )
+    parser.add_argument(
+        "--no-titles",
+        action="store_true",
+        help="Do not add spectrum titles to the combined plot.",
+    )
     return parser.parse_args()
 
 
@@ -100,7 +105,7 @@ def run_one(spec_dir, n_draws, seed, n_jobs, blas_threads, mvn_cdf_preset):
     return pred, time.perf_counter() - started
 
 
-def plot_predictive(summaries, path):
+def plot_predictive(summaries, path, show_titles=True):
     import matplotlib
 
     matplotlib.use("Agg")
@@ -117,7 +122,8 @@ def plot_predictive(summaries, path):
     for ax, spec_name in zip(axes.ravel(), spectra):
         curr = summaries[summaries["spectrum"] == spec_name].sort_values("wavelength")
         plot_posterior_predictive(curr, ax=ax)
-        ax.set_title(spec_name)
+        if show_titles:
+            ax.set_title(spec_name)
     axes[-1, 0].set_xlabel("Observed wavelength (um)")
     fig.tight_layout()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -159,7 +165,7 @@ def main():
     out = pd.concat(summaries, ignore_index=True)
     args.summary_output.parent.mkdir(parents=True, exist_ok=True)
     out.to_csv(args.summary_output, index=False)
-    plot_predictive(out, args.output)
+    plot_predictive(out, args.output, show_titles=not args.no_titles)
     write_individual_plots(out, args.individual_dir)
     print(pd.DataFrame(runtime_rows).to_string(index=False))
     print(f"Wrote posterior predictive summary to {args.summary_output}")

@@ -582,6 +582,63 @@ class StructuralParityTests(unittest.TestCase):
         plt.close(fig2)
         plt.close(fig3)
 
+    def test_posterior_predictive_plot_defaults_to_greyscale_with_color_override(self):
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        import meldz
+
+        predictive = pd.DataFrame(
+            {
+                "wavelength": [1.0, 1.1, 1.2],
+                "flux": [0.0, 1.0, 0.5],
+                "median": [0.1, 0.8, 0.4],
+                "lower": [-0.5, 0.2, -0.1],
+                "upper": [0.6, 1.4, 1.0],
+                "segment": [0, 0, 0],
+            }
+        )
+
+        fig, ax = meldz.plot_posterior_predictive(predictive)
+        self.assertEqual(ax.lines[0].get_color(), "0.15")
+        self.assertAlmostEqual(ax.collections[-1].get_alpha(), 0.38)
+        self.assertEqual(len(ax.collections[-1].get_edgecolors()), 0)
+        plt.close(fig)
+
+        fig, ax = meldz.plot_posterior_predictive(
+            predictive,
+            interval_color="skyblue",
+            median_color="blue",
+        )
+        self.assertEqual(ax.lines[0].get_color(), "blue")
+        plt.close(fig)
+
+    def test_posterior_predictive_plot_can_show_observed_flux_as_steps(self):
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        import meldz
+
+        predictive = pd.DataFrame(
+            {
+                "wavelength": [1.0, 1.1, 1.5, 1.6],
+                "flux": [0.0, 1.0, 0.5, 0.8],
+                "median": [0.1, 0.8, 0.4, 0.7],
+                "lower": [-0.5, 0.2, -0.1, 0.1],
+                "upper": [0.6, 1.4, 1.0, 1.2],
+                "segment": [0, 0, 1, 1],
+            }
+        )
+
+        fig, ax = meldz.plot_posterior_predictive(predictive, observed_style="step")
+
+        self.assertEqual(len(ax.collections), 2)
+        self.assertGreaterEqual(len(ax.lines), 4)
+        self.assertEqual(ax.lines[-1].get_color(), "black")
+        plt.close(fig)
+
     def test_global_posterior_corner_plot_accepts_selected_variables(self):
         import matplotlib
 
