@@ -17,10 +17,10 @@ At minimum, a fit needs:
 - a redshift grid;
 - a line-width grid.
 
-The current low-level API expects these pieces explicitly. A JWST preset
-builder for the manuscript defaults is the next user-facing layer: it should
-construct the line list, prior hyperparameters, detector gaps, background
-basis, and default redshift/line-width grids from a prepared spectrum table.
+For manuscript-style JWST spectra, `meldz.build_jwst_setup` constructs these
+pieces from a prepared spectrum table using the default line list, prior
+hyperparameters, detector gaps, background basis settings, and redshift/line
+width grids.
 
 ## Preparing Raw `.dat` Files
 
@@ -61,15 +61,22 @@ data = meldz.load_prepared_spectrum("outputs/my_prepared_spectra.csv", "00004")
 The long CSV is meant to be convenient for batch processing and easy to audit,
 while `load_prepared_spectrum` keeps one-spectrum workflows simple.
 
-This preparation step handles raw data scaling and object-ID bookkeeping. It
-does not yet build the full model configuration needed for a scientific fit.
+Fit one prepared spectrum and write summaries/plots:
+
+```bash
+python3 examples/fit_jwst_spectrum.py \
+  --prepared-csv outputs/prepared_example_spectra.csv \
+  --object-id 00004 \
+  --grid full \
+  --n-jobs auto \
+  --output-dir outputs/example_fit
+```
 
 ## Defaults
 
-The manuscript JWST hyperparameters are the reference default setup. They should
-be exposed through a small preset builder rather than through validation
-fixtures. That builder should be the standard route for JWST spectra using the
-same preprocessing assumptions.
+The manuscript JWST hyperparameters are the reference default setup. They are
+exposed through `meldz.build_jwst_setup`, which is the standard route for JWST
+spectra using the same preprocessing assumptions.
 
 The defaults should not yet be read as instrument-general. Other instruments,
 or substantially different JWST preprocessing choices, may require different
@@ -85,15 +92,14 @@ import meldz
 
 result = meldz.fit(
     y,
-    hyperparams,
-    zeta_grid=zeta_grid,
-    delta_grid=delta_grid,
+    setup.hyperparams,
+    zeta_grid=setup.zeta_grid,
+    delta_grid=setup.delta_grid,
 )
 ```
 
-Here `y` is the flux vector, `hyperparams` contains the model configuration, and
-`zeta_grid` and `delta_grid` define the redshift and line-width grid used for
-integration.
+Here `y` is the flux vector and `setup` is returned by
+`meldz.build_jwst_setup(data)`.
 
 By default, MELDz estimates the alternative-model MLE for `sigma2` with
 `cov_case=1` and uses that plug-in value for both the null and alternative
@@ -120,14 +126,14 @@ MELDz includes small matplotlib helpers for common visual checks:
 
 ```python
 fig, ax = meldz.plot_spectrum(data)
-fig, ax = meldz.plot_fitted_spectrum(data, result, hyperparams)
+fig, ax = meldz.plot_fitted_spectrum(data, result, setup.hyperparams)
 fig, ax = meldz.plot_redshift_posterior(result["zeta_posterior"])
 ```
 
 For posterior predictive checks:
 
 ```python
-draws = meldz.sample_posterior_predictive(y, hyperparams, result)
+draws = meldz.sample_posterior_predictive(y, setup.hyperparams, result)
 predictive = meldz.posterior_predictive_summary(data, draws)
 fig, ax = meldz.plot_posterior_predictive(predictive)
 ```
@@ -138,7 +144,7 @@ configurations:
 ```python
 parameter_draws = meldz.sample_posterior_parameters(
     y,
-    hyperparams,
+    setup.hyperparams,
     result,
     inactive_value=0.0,
     include_fixed_companions=True,
@@ -170,10 +176,10 @@ or `group_line_labels=False` to change those display choices.
 
 ## Current Limitations
 
-The first user-facing workflow is JWST-oriented. A helper for going from
-prepared spectrum tables to a complete `hyperparams` object is still being
-designed. Until then, users can prepare raw `.dat` files and inspect spectra,
-but full fits require supplying the model configuration explicitly.
+The first user-facing workflow is JWST-oriented and targets the manuscript
+preprocessing assumptions. Other instruments, or substantially different JWST
+preprocessing choices, may require custom line lists, detector gaps, background
+bases, or prior scales.
 
 R-parity fixtures and migration checks live under `validation/r_parity/` and
 are documented in `docs/validation.md`. They are developer-validation material,

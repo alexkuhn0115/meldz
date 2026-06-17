@@ -1,0 +1,100 @@
+import unittest
+from pathlib import Path
+import subprocess
+import sys
+
+import numpy as np
+import pandas as pd
+
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import meldz
+from meldz.model import load_hyperparams_from_fixture, make_background_basis
+
+
+class JWSTSetupTests(unittest.TestCase):
+    def test_fit_jwst_spectrum_example_has_help(self):
+        completed = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "examples" / "fit_jwst_spectrum.py"),
+                "--help",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+        self.assertIn("prepared JWST spectrum", completed.stdout)
+        self.assertIn("--prepared-csv", completed.stdout)
+        self.assertIn("--object-id", completed.stdout)
+
+    def test_public_jwst_setup_matches_r_parity_hyperparams(self):
+        raw = meldz.prepare_jwst_dat_batch(
+            ROOT / "examples" / "raw_jwst_dat",
+            redshifts=ROOT / "examples" / "raw_jwst_dat" / "redshifts.dat",
+        )
+
+        for object_id, spec_name in [
+            ("00004", "spec_00004"),
+            ("00033", "spec_00033"),
+            ("02263", "spec_02263"),
+        ]:
+            with self.subTest(object_id=object_id):
+                data = raw.loc[raw["object_id"] == object_id].reset_index(drop=True)
+                setup = meldz.build_jwst_setup(data)
+                expected, expected_basis = load_hyperparams_from_fixture(
+                    ROOT / "validation" / "r_parity" / "fixtures" / spec_name
+                )
+
+                got = setup.hyperparams
+                np.testing.assert_allclose(got.lambdas, expected.lambdas)
+                np.testing.assert_allclose(got.err, expected.err)
+                np.testing.assert_allclose(got.lab, expected.lab)
+                self.assertEqual(got.lines, expected.lines)
+                np.testing.assert_allclose(got.eta_fac, expected.eta_fac)
+                np.testing.assert_array_equal(got.lab_free_ind, expected.lab_free_ind)
+                np.testing.assert_array_equal(got.lab_fix_ind, expected.lab_fix_ind)
+                self.assertEqual(got.n_bases, expected.n_bases)
+                self.assertEqual(got.degree, expected.degree)
+                self.assertEqual(got.zmin, expected.zmin)
+                self.assertEqual(got.zmax, expected.zmax)
+                self.assertAlmostEqual(got.lower, expected.lower)
+                self.assertAlmostEqual(got.upper, expected.upper)
+                np.testing.assert_allclose(got.missing_intervals, expected.missing_intervals)
+                self.assertEqual(got.a0, expected.a0)
+                self.assertEqual(got.b0, expected.b0)
+                self.assertEqual(got.a1, expected.a1)
+                self.assertEqual(got.b1, expected.b1)
+                self.assertEqual(got.a4, expected.a4)
+                self.assertEqual(got.b4, expected.b4)
+                np.testing.assert_allclose(got.a2_vec, expected.a2_vec)
+                np.testing.assert_allclose(got.b2_vec, expected.b2_vec)
+
+                basis = make_background_basis(got.lambdas, got.n_bases, got.degree)
+                np.testing.assert_allclose(basis, expected_basis, rtol=1e-10, atol=1e-10)
+
+                np.testing.assert_allclose(setup.delta_grid, [1.0, 1.5, 2.0, 2.5, 3.0])
+                self.assertEqual(setup.zeta_resolution, 0.001)
+                self.assertEqual(setup.zeta_grid[0], 0.001)
+                self.assertEqual(setup.zeta_grid[-1], 3.999)
+                self.assertEqual(len(setup.zeta_grid), 3999)
+
+    def test_jwst_setup_accepts_error_or_err_column(self):
+        data = pd.DataFrame(
+            {
+                "wavelength": [1.0, 1.1],
+                "flux": [0.0, 1.0],
+                "error": [0.2, 0.3],
+            }
+        )
+
+        setup = meldz.build_jwst_setup(data)
+
+        np.testing.assert_allclose(setup.hyperparams.err, [0.2, 0.3])
+
+
+if __name__ == "__main__":
+    unittest.main()

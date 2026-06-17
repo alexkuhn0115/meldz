@@ -115,12 +115,14 @@ class StructuralParityTests(unittest.TestCase):
 
         expected = [
             "Hyperparams",
+            "JWSTSetup",
             "R_MVN_CDF_OPTIONS",
             "STRICT_MVN_CDF_OPTIONS",
             "THREE_SIGMA_CRED_MASS",
             "compute_alt_loge_point",
             "compute_background_posterior",
             "compute_null_model",
+            "build_jwst_setup",
             "estimate_delta_at_zeta",
             "estimate_eta_at_zeta",
             "estimate_sigma2",

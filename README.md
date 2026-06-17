@@ -45,7 +45,7 @@ conda env update -f environment-validation-r.yml
 python3 -m pip install -e ".[r]"
 ```
 
-## Quickstart: Prepare Raw JWST `.dat` Spectra
+## Quickstart: Raw JWST `.dat` To Fit
 
 The repository includes three raw `.dat` example spectra under
 `examples/raw_jwst_dat/`. To run the same preprocessing path a user would use
@@ -57,6 +57,37 @@ python3 scripts/prepare_jwst_dat.py \
   --redshifts examples/raw_jwst_dat/redshifts.dat \
   --output outputs/prepared_example_spectra.csv
 ```
+
+Fit one prepared spectrum and write summaries/plots:
+
+```bash
+python3 examples/fit_jwst_spectrum.py \
+  --prepared-csv outputs/prepared_example_spectra.csv \
+  --object-id 00004 \
+  --grid full \
+  --n-jobs auto \
+  --output-dir outputs/example_fit
+```
+
+This writes a compact analysis bundle under `outputs/example_fit/00004/`:
+
+```text
+fit_summary.csv
+runtime_summary.csv
+hpd_set.csv
+zeta_posterior.csv
+posterior_predictive_summary.csv
+posterior_parameter_draws.csv
+observed_spectrum.png
+map_fit.png
+posterior_predictive.png
+redshift_eta_summary.png
+```
+
+The full grid is the manuscript JWST grid. For a quick syntax check only, pass
+`--grid smoke`; that option is not a scientific fit. With `--n-jobs auto`,
+MELDz uses available cores and defaults to one BLAS/LAPACK thread per worker to
+avoid oversubscription.
 
 This follows the public R preprocessing script for manuscript-format JWST files
 named like `Par028_00004.specG115pG150pG200_1D.dat`: wavelengths are converted
@@ -80,12 +111,14 @@ Then load one object in Python:
 import meldz
 
 data = meldz.load_prepared_spectrum("outputs/my_prepared_spectra.csv", "00004")
+setup = meldz.build_jwst_setup(data)
+result = meldz.fit(
+    data["flux"].to_numpy(float),
+    setup.hyperparams,
+    zeta_grid=setup.zeta_grid,
+    delta_grid=setup.delta_grid,
+)
 ```
-
-The remaining JWST user-facing setup is the hyperparameter preset/builder:
-prior hyperparameters, line definitions, detector gaps, background basis, and
-default redshift/line-width grids. Until that layer is finalized, `meldz.fit`
-expects those model inputs to be supplied explicitly.
 
 ## Python API
 
@@ -116,14 +149,14 @@ Basic matplotlib helpers are exported for immediate visual checks:
 
 ```python
 fig, ax = meldz.plot_spectrum(data)
-fig, ax = meldz.plot_fitted_spectrum(data, result, hyperparams)
+fig, ax = meldz.plot_fitted_spectrum(data, result, setup.hyperparams)
 fig, ax = meldz.plot_redshift_posterior(result["zeta_posterior"])
-draws = meldz.sample_posterior_predictive(y, hyperparams, result)
+draws = meldz.sample_posterior_predictive(y, setup.hyperparams, result)
 predictive_summary = meldz.posterior_predictive_summary(data, draws)
 fig, ax = meldz.plot_posterior_predictive(predictive_summary)
 parameter_draws = meldz.sample_posterior_parameters(
     y,
-    hyperparams,
+    setup.hyperparams,
     result,
     inactive_value=0.0,
     include_fixed_companions=True,
