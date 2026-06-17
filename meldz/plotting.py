@@ -247,6 +247,49 @@ def _plot_corner_grid(draws, variables, title):
     return fig, axes
 
 
+def _apply_peak_xticks(ax, peaks, min_separation=0.08):
+    """Add posterior peak redshifts to the x-axis ticks and prune collisions."""
+    from matplotlib.transforms import ScaledTranslation
+
+    peaks = np.asarray(peaks, dtype=float)
+    peaks = peaks[np.isfinite(peaks)]
+    if peaks.size == 0:
+        return
+    existing_ticks = ax.get_xticks()
+    kept_ticks = [
+        float(tick)
+        for tick in existing_ticks
+        if np.all(np.abs(float(tick) - peaks) >= min_separation)
+    ]
+    tick_items = [(tick, f"{tick:g}", False) for tick in kept_ticks]
+    tick_items.extend((float(peak), f"{float(peak):.3f}", True) for peak in peaks)
+    tick_items = sorted(tick_items, key=lambda item: item[0])
+    ax.set_xticks([item[0] for item in tick_items])
+    labels = ax.set_xticklabels([item[1] for item in tick_items], rotation=55.0, ha="right")
+
+    peak_indices = [i for i, item in enumerate(tick_items) if item[2]]
+    clusters = []
+    current = []
+    for idx in peak_indices:
+        if current and tick_items[idx][0] - tick_items[current[-1]][0] >= min_separation:
+            clusters.append(current)
+            current = []
+        current.append(idx)
+    if current:
+        clusters.append(current)
+
+    for cluster in clusters:
+        if len(cluster) <= 1:
+            continue
+        center = 0.5 * (len(cluster) - 1)
+        for position, idx in enumerate(cluster):
+            offset_points = 5.0 * (position - center)
+            labels[idx].set_transform(
+                labels[idx].get_transform()
+                + ScaledTranslation(offset_points / 72.0, 0.0, ax.figure.dpi_scale_trans)
+            )
+
+
 def plot_posterior_corner(
     parameter_draws,
     variables=None,
@@ -408,10 +451,21 @@ def plot_redshift_eta_summary(
     max_draws=5000,
     seed=1,
     size_by="fixed",
+    prob_scale="linear",
+    cmap="viridis",
+    eta_gamma=1.0,
+    colorbar_location="right",
+    label_hpd_peaks=True,
 ):
     """Stack the redshift marginal posterior over an HPD-grouped eta map."""
     if size_by not in {"eta", "fixed"}:
         raise ValueError("size_by must be 'eta' or 'fixed'")
+    if prob_scale not in {"linear", "log"}:
+        raise ValueError("prob_scale must be 'linear' or 'log'")
+    if colorbar_location not in {"right", "bottom"}:
+        raise ValueError("colorbar_location must be 'right' or 'bottom'")
+    if eta_gamma <= 0.0:
+        raise ValueError("eta_gamma must be positive")
     if "zeta_posterior" not in fit_result or "hpd_set" not in fit_result:
         raise ValueError("fit_result must contain 'zeta_posterior' and 'hpd_set'")
 
@@ -484,14 +538,21 @@ def plot_redshift_eta_summary(
     zeta = posterior[zeta_col].to_numpy(float)
     weights = posterior[weight_col].to_numpy(float)
     weights = weights / np.sum(weights)
-    ax_post.vlines(zeta, 0.0, weights, color="black", linewidth=0.9)
+    positive_weights = weights[weights > 0.0]
+    ymax = float(np.max(positive_weights)) if positive_weights.size else 1.0
+    if prob_scale == "log":
+        ymin = max(ymax * 1.0e-6, np.finfo(float).tiny)
+        ax_post.set_yscale("log")
+        ax_post.step(zeta, np.maximum(weights, ymin), where="mid", color="black", linewidth=0.9)
+        ax_post.set_ylim(ymin, ymax * 1.35)
+    else:
+        ax_post.vlines(zeta, 0.0, weights, color="black", linewidth=0.9)
+        ax_post.set_ylim(0.0, ymax * 1.08)
     for row in hpd.itertuples(index=False):
         ax_post.axvspan(float(row.lower), float(row.upper), color="#d9edf7", alpha=0.45, linewidth=0)
         ax_eta.axvspan(float(row.lower), float(row.upper), color="#d9edf7", alpha=0.22, linewidth=0)
     ax_post.set_ylabel("Posterior mass")
     ax_post.tick_params(axis="x", labelbottom=False)
-    ymax = float(np.max(weights)) if weights.size else 1.0
-    ax_post.set_ylim(0.0, ymax * 1.08)
 
     inactive_points = summary.loc[~active]
     if len(inactive_points) > 0:
@@ -504,27 +565,59 @@ def plot_redshift_eta_summary(
             linewidths=0,
         )
     active_points = summary.loc[active]
+    scatter = None
     if len(active_points) > 0:
+        from matplotlib.colors import PowerNorm
+
+        eta_values = active_points["eta_mean"].to_numpy(float)
+        norm = PowerNorm(
+            gamma=eta_gamma,
+            vmin=float(np.min(eta_values)),
+            vmax=float(np.max(eta_values)),
+        )
         scatter = ax_eta.scatter(
             active_points["hpd_center"],
             active_points["y"],
             s=sizes[active],
-            c=active_points["eta_mean"],
-            cmap="viridis",
-            alpha=0.72,
-            linewidths=0,
+            c=eta_values,
+            cmap=cmap,
+            norm=norm,
+            alpha=0.9,
+            edgecolors="black",
+            linewidths=0.45,
         )
-        cbar = fig.colorbar(scatter, ax=axes, orientation="horizontal", pad=0.11, fraction=0.08)
-        cbar.set_label("eta")
 
     ax_eta.set_yticks(np.arange(len(line_labels)))
     ax_eta.set_yticklabels(line_labels)
     ax_eta.set_xlabel("Redshift")
     ax_eta.set_ylabel("Emission line")
+    ax_eta.set_xlim(float(np.min(zeta)), float(np.max(zeta)))
     ax_eta.grid(True, axis="x", color="#e6e6e6", linewidth=0.8)
     ax_eta.set_axisbelow(True)
+    peak_zeta = []
+    if label_hpd_peaks:
+        for row in hpd.itertuples(index=False):
+            in_region = (zeta >= float(row.lower)) & (zeta <= float(row.upper))
+            if not np.any(in_region):
+                continue
+            local_indices = np.flatnonzero(in_region)
+            peak_index = local_indices[int(np.argmax(weights[local_indices]))]
+            peak_zeta.append(float(zeta[peak_index]))
+        _apply_peak_xticks(ax_eta, peak_zeta)
     fig.align_ylabels(axes)
-    fig.subplots_adjust(left=0.13, right=0.98, bottom=0.22)
+    if colorbar_location == "bottom":
+        fig.subplots_adjust(left=0.13, right=0.98, bottom=0.22)
+    else:
+        fig.subplots_adjust(left=0.13, right=0.86, bottom=0.20)
+    if scatter is not None:
+        if colorbar_location == "bottom":
+            cbar = fig.colorbar(scatter, ax=axes, orientation="horizontal", pad=0.11, fraction=0.08)
+        else:
+            post_box = ax_post.get_position()
+            eta_box = ax_eta.get_position()
+            cax = fig.add_axes([0.885, eta_box.y0, 0.018, post_box.y1 - eta_box.y0])
+            cbar = fig.colorbar(scatter, cax=cax, orientation="vertical")
+        cbar.set_label("eta")
     return fig, axes
 
 

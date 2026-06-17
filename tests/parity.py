@@ -726,6 +726,72 @@ class StructuralParityTests(unittest.TestCase):
 
         self.assertEqual(signature.parameters["size_by"].default, "fixed")
 
+    def test_redshift_eta_summary_supports_log_probability_and_greyscale(self):
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        import meldz
+
+        draws = pd.DataFrame(
+            {
+                "zeta": [1.03, 1.04, 1.09, 1.10, 3.78, 3.79],
+                "eta:OII": [0.0, 0.0, 0.03, 0.03, 0.04, 0.05],
+                "eta:Halpha": [0.10, 0.12, 0.0, 0.0, 0.0, 0.0],
+            }
+        )
+        fit = {
+            "zeta_posterior": pd.DataFrame(
+                {
+                    "zeta": [1.03, 1.04, 1.09, 1.10, 3.78, 3.79],
+                    "post_weight": [0.01, 0.01, 0.02, 0.02, 0.47, 0.47],
+                }
+            ),
+            "hpd_set": pd.DataFrame(
+                {
+                    "lower": [1.02, 1.08, 3.77],
+                    "upper": [1.05, 1.11, 3.80],
+                    "mass": [0.02, 0.04, 0.94],
+                }
+            ),
+        }
+
+        fig, axes = meldz.plot_redshift_eta_summary(
+            draws,
+            fit,
+            prob_scale="log",
+            cmap="gray_r",
+            colorbar_location="right",
+        )
+
+        self.assertEqual(axes[0].get_yscale(), "log")
+        self.assertEqual(axes[0].get_ylabel(), "Posterior mass")
+        self.assertEqual(axes[0].lines[0].get_drawstyle(), "steps-mid")
+        self.assertEqual(fig.axes[-1].get_ylabel(), "eta")
+        self.assertGreater(len(axes[1].collections), 0)
+        self.assertGreater(axes[1].collections[-1].get_linewidths()[0], 0.0)
+        self.assertGreaterEqual(fig.axes[-1].get_position().y0, axes[1].get_position().y0)
+        fig.canvas.draw()
+        tick_labels = [
+            label.get_text()
+            for label in axes[1].get_xticklabels()
+            if label.get_text()
+        ]
+        self.assertIn("1.030", tick_labels)
+        self.assertIn("1.090", tick_labels)
+        self.assertIn("3.780", tick_labels)
+        self.assertNotIn("1.0", tick_labels)
+        close_label = next(label for label in axes[1].get_xticklabels() if label.get_text() == "1.090")
+        self.assertEqual(close_label.get_ha(), "right")
+        self.assertAlmostEqual(close_label.get_rotation(), 55.0)
+        peak_labels = [
+            text.get_text()
+            for text in axes[1].texts
+            if text.get_gid() == "hpd-peak-label"
+        ]
+        self.assertEqual(peak_labels, [])
+        plt.close(fig)
+
     def test_mode_corner_plot_returns_mode_specific_figures(self):
         import matplotlib
 
