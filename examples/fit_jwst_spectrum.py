@@ -19,6 +19,9 @@ sys.path.insert(0, str(ROOT))
 import meldz
 
 
+CSV_FLOAT_FORMAT = "%.17g"
+
+
 def _default_n_jobs():
     n_cpu = os.cpu_count() or 1
     return max(1, n_cpu - 1)
@@ -115,9 +118,13 @@ def write_summary(result, out_dir):
                 "sigma2_source": result["sigma2_source"],
             }
         ]
-    ).to_csv(out_dir / "fit_summary.csv", index=False)
-    result["hpd_set"].to_csv(out_dir / "hpd_set.csv", index=False)
-    result["zeta_posterior"].to_csv(out_dir / "zeta_posterior.csv", index=False)
+    ).to_csv(out_dir / "fit_summary.csv", index=False, float_format=CSV_FLOAT_FORMAT)
+    result["hpd_set"].to_csv(out_dir / "hpd_set.csv", index=False, float_format=CSV_FLOAT_FORMAT)
+    result["zeta_posterior"].to_csv(
+        out_dir / "zeta_posterior.csv",
+        index=False,
+        float_format=CSV_FLOAT_FORMAT,
+    )
 
 
 def main():
@@ -193,7 +200,11 @@ def main():
             seed=args.seed,
         )
         predictive = meldz.posterior_predictive_summary(data, predictive_draws)
-        predictive.to_csv(out_dir / "posterior_predictive_summary.csv", index=False)
+        predictive.to_csv(
+            out_dir / "posterior_predictive_summary.csv",
+            index=False,
+            float_format=CSV_FLOAT_FORMAT,
+        )
         fig, _ax = meldz.plot_posterior_predictive(predictive)
         save_fig(fig, out_dir / "posterior_predictive.png")
         plt.close(fig)
@@ -209,7 +220,11 @@ def main():
             inactive_value=0.0,
             include_fixed_companions=True,
         )
-        parameter_draws.to_csv(out_dir / "posterior_parameter_draws.csv", index=False)
+        parameter_draws.to_csv(
+            out_dir / "posterior_parameter_draws.csv",
+            index=False,
+            float_format=CSV_FLOAT_FORMAT,
+        )
         fig, _axes = meldz.plot_redshift_eta_summary(
             parameter_draws,
             result,
@@ -223,7 +238,7 @@ def main():
     print(pd.read_csv(out_dir / "fit_summary.csv").to_string(index=False))
     timing = pd.DataFrame(timing_rows)
     timing.loc[len(timing)] = {"step": "total", "seconds": timing["seconds"].sum()}
-    timing.to_csv(out_dir / "runtime_summary.csv", index=False)
+    timing.to_csv(out_dir / "runtime_summary.csv", index=False, float_format=CSV_FLOAT_FORMAT)
     print("\nRuntime breakdown:")
     print(timing.to_string(index=False, formatters={"seconds": "{:.2f}".format}))
 
