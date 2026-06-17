@@ -75,9 +75,10 @@ redshift_eta_summary.png
 
 The default example uses the full redshift grid and parallelizes over available
 cores with `--n-jobs auto`. Pass an integer such as `--n-jobs 8` to control the
-number of workers explicitly. For a quick syntax check only, use `--grid smoke`;
-that option uses a restricted fixture grid and should not be treated as a
-scientific fit.
+number of workers explicitly. When `--n-jobs > 1`, the example defaults to
+`--blas-threads 1` so BLAS/LAPACK does not oversubscribe cores inside each
+worker. For a quick syntax check only, use `--grid smoke`; that option uses a
+restricted fixture grid and should not be treated as a scientific fit.
 
 ## Python API
 

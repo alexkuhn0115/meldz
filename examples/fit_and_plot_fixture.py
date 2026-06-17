@@ -34,6 +34,14 @@ def _default_n_jobs():
     return max(1, n_cpu - 1)
 
 
+def _default_blas_threads(n_jobs, blas_threads):
+    if blas_threads is not None:
+        return blas_threads
+    if n_jobs > 1:
+        return 1
+    return None
+
+
 def parse_args():
     parser = argparse.ArgumentParser(
         description="Run an end-to-end MELDz fit and write diagnostic plots."
@@ -55,6 +63,12 @@ def parse_args():
         "--n-jobs",
         default="auto",
         help="Parallel workers for grid evaluation. Use 'auto' or an integer.",
+    )
+    parser.add_argument(
+        "--blas-threads",
+        type=int,
+        default=None,
+        help="BLAS/LAPACK threads per worker. Defaults to 1 when --n-jobs > 1.",
     )
     parser.add_argument("--n-predictive-draws", type=int, default=500)
     parser.add_argument("--n-parameter-draws", type=int, default=5000)
@@ -117,6 +131,7 @@ def timed_step(rows, label):
 def main():
     args = parse_args()
     n_jobs = parse_n_jobs(args.n_jobs)
+    blas_threads = _default_blas_threads(n_jobs, args.blas_threads)
     warnings.filterwarnings(
         "ignore",
         message="invalid value encountered in divide",
@@ -137,7 +152,8 @@ def main():
         print("Using --grid smoke: quick syntax check only, not a scientific fit.")
     print(
         f"Fitting {args.spectrum} on {len(zeta_grid)} redshift points "
-        f"and {len(delta_grid)} line-width points with n_jobs={n_jobs}."
+        f"and {len(delta_grid)} line-width points with n_jobs={n_jobs}, "
+        f"blas_threads={blas_threads}."
     )
 
     print("[1/5] Fitting redshift and line-width grid...")
@@ -150,6 +166,7 @@ def main():
             zeta_resolution=0.001,
             eta_moment_backend="truncnorm-package",
             n_jobs=n_jobs,
+            blas_threads=blas_threads,
         )
     print("[2/5] Writing fit summaries...")
     with timed_step(timing_rows, "write fit summaries"):

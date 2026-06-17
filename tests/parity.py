@@ -2,6 +2,7 @@ import unittest
 import inspect
 import math
 import subprocess
+from unittest.mock import patch
 from pathlib import Path
 import sys
 
@@ -292,6 +293,62 @@ class StructuralParityTests(unittest.TestCase):
         self.assertEqual(default_fit["sigma2_source"], "estimated")
         self.assertEqual(explicit_fit["sigma2_source"], "provided")
         self.assertLess(abs(default_fit["log_BF"] - explicit_fit["log_BF"]), 1.0e-3)
+
+    def test_parallel_fit_defaults_to_one_blas_thread_per_worker(self):
+        spec_dir = FIXTURE_ROOT / "spec_00004"
+        hyperparams, _bg_basis = load_hyperparams_from_fixture(spec_dir)
+        y = pd.read_csv(spec_dir / "data.csv")["flux"].to_numpy(float)
+        zeta_grid = np.array([1.0])
+        delta_grid = np.array([1.0])
+
+        def fake_evaluate(*args, **kwargs):
+            return pd.DataFrame(
+                {
+                    "zeta": zeta_grid,
+                    "delta": delta_grid,
+                    "log_joint": [0.0],
+                }
+            )
+
+        with patch("meldz.model.evaluate_param_grid_rows", side_effect=fake_evaluate) as mocked:
+            fit_linedet_grid(
+                y,
+                hyperparams,
+                zeta_grid=zeta_grid,
+                delta_grid=delta_grid,
+                sigma2=1.0,
+                n_jobs=2,
+            )
+
+        self.assertEqual(mocked.call_args.kwargs["blas_threads"], 1)
+
+    def test_parallel_fit_warns_on_explicit_blas_thread_override(self):
+        spec_dir = FIXTURE_ROOT / "spec_00004"
+        hyperparams, _bg_basis = load_hyperparams_from_fixture(spec_dir)
+        y = pd.read_csv(spec_dir / "data.csv")["flux"].to_numpy(float)
+        zeta_grid = np.array([1.0])
+        delta_grid = np.array([1.0])
+
+        def fake_evaluate(*args, **kwargs):
+            return pd.DataFrame(
+                {
+                    "zeta": zeta_grid,
+                    "delta": delta_grid,
+                    "log_joint": [0.0],
+                }
+            )
+
+        with patch("meldz.model.evaluate_param_grid_rows", side_effect=fake_evaluate):
+            with self.assertWarnsRegex(RuntimeWarning, "BLAS"):
+                fit_linedet_grid(
+                    y,
+                    hyperparams,
+                    zeta_grid=zeta_grid,
+                    delta_grid=delta_grid,
+                    sigma2=1.0,
+                    n_jobs=2,
+                    blas_threads=2,
+                )
 
     def test_fit_returns_constrained_eta_for_fitted_spectrum(self):
         spec_dir = FIXTURE_ROOT / "spec_00004"

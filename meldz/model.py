@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from concurrent.futures import ProcessPoolExecutor
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -14,6 +15,20 @@ R_MVN_CDF_OPTIONS = {"maxpts": 25000, "abseps": 1.0e-3, "releps": 0.0}
 STRICT_MVN_CDF_OPTIONS = {"maxpts": 1000000, "abseps": 1.0e-10, "releps": 1.0e-10}
 THREE_SIGMA_CRED_MASS = 0.9973002039367398
 _WORKER_THREADPOOL_LIMIT = None
+
+
+def _resolve_parallel_blas_threads(n_jobs, blas_threads):
+    if n_jobs > 1 and blas_threads is None:
+        return 1
+    if n_jobs > 1 and blas_threads != 1:
+        warnings.warn(
+            "Running a parallel MELDz fit with BLAS/LAPACK threads set above 1 "
+            "can oversubscribe CPU cores and slow the fit. Use blas_threads=1 "
+            "unless you have a specific reason to override it.",
+            RuntimeWarning,
+            stacklevel=3,
+        )
+    return blas_threads
 
 
 @dataclass(frozen=True)
@@ -934,6 +949,7 @@ def fit_linedet_grid(
     mvn_cdf_options=None,
     blas_threads=None,
 ):
+    blas_threads = _resolve_parallel_blas_threads(n_jobs, blas_threads)
     if sigma2 is None:
         sigma2 = estimate_sigma2(y, hyperparams, cov_case=cov_case)
         sigma2_source = "estimated"

@@ -38,8 +38,10 @@ This reads one bundled spectrum, estimates the default plug-in `sigma2`, fits
 the redshift and line-width grid, writes posterior summary CSVs, and creates
 the observed-spectrum, MAP-fit, posterior-predictive, and redshift/eta summary
 plots. `--n-jobs auto` uses the available cores conservatively; pass an integer
-such as `--n-jobs 8` to control parallelism explicitly. Use `--grid smoke` only
-for a quick syntax check, not as a scientific fit.
+such as `--n-jobs 8` to control parallelism explicitly. When more than one
+worker is used, the example defaults to one BLAS/LAPACK thread per worker to
+avoid oversubscribing cores. Use `--grid smoke` only for a quick syntax check,
+not as a scientific fit.
 
 ## Defaults
 
