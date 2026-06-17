@@ -19,6 +19,23 @@ packages named `meld` while keeping the project name MELDz.
 - `examples/jwst_single_spectrum_walkthrough.ipynb`: rendered single-spectrum
   GitHub walkthrough from raw JWST `.dat` input to fit summaries and plots.
 
+## Citation And Related Work
+
+If you use MELDz, please cite the manuscript:
+[Bayesian Emission Line Detection](https://arxiv.org/abs/2603.24715).
+The original R implementation for the manuscript is available at
+[alexkuhn0115/Bayesian-emission-line-detection-public](https://github.com/alexkuhn0115/Bayesian-emission-line-detection-public).
+
+This Python package ports the core manuscript workflow from R and adds a
+Python-oriented interface for fitting, plotting, and future sampler
+comparisons.
+
+## Data Acknowledgement Placeholder
+
+The bundled example spectra use JWST-format data products. Before public
+release or manuscript submission, add the appropriate JWST/MAST/STScI data
+acknowledgement here, including the relevant program or proposal identifier.
+
 ## Install
 
 From a local clone:

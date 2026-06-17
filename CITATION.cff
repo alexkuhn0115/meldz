@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use MELDz, please cite the manuscript."
+title: "MELDz: Bayesian Multiple Emission Line Detection and Redshift Estimation"
+authors:
+  - family-names: "Kuhn"
+    given-names: "Alex"
+version: "0.1.0"
+url: "https://github.com/alexkuhn0115/meldz"
+repository-code: "https://github.com/alexkuhn0115/meldz"
+license: "MIT"
+preferred-citation:
+  type: article
+  title: "Bayesian Emission Line Detection"
+  authors:
+    - family-names: "Kuhn"
+      given-names: "Alex"
+  year: 2026
+  url: "https://arxiv.org/abs/2603.24715"
