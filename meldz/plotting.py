@@ -227,7 +227,7 @@ def plot_posterior_odds_sensitivity(
                 label.set_fontweight("bold")
 
     ax.set_xlabel("Prior probability of signal")
-    ax.set_ylabel("log posterior odds")
+    ax.set_ylabel("Log posterior odds")
     ax.set_xlim(prior_min, prior_max)
     ax.legend(frameon=False, loc="upper left", bbox_to_anchor=(1.02, 0.96), borderaxespad=0)
     return fig, ax

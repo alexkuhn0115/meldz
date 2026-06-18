@@ -53,7 +53,7 @@ class PosteriorOddsTests(unittest.TestCase):
         fig, ax = meldz.plot_posterior_odds_sensitivity(table, default_prior_prob_alt=0.1)
 
         self.assertEqual(ax.get_xlabel(), "Prior probability of signal")
-        self.assertEqual(ax.get_ylabel(), "log posterior odds")
+        self.assertEqual(ax.get_ylabel(), "Log posterior odds")
         self.assertEqual(tuple(ax.get_xlim()), (0.0, 0.5))
         tick_labels = [label.get_text() for label in ax.get_xticklabels()]
         self.assertIn("0.054", tick_labels)
