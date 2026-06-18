@@ -174,6 +174,23 @@ validation or sensitivity checks.
 The default HPD mass is the two-sided normal three-sigma convention,
 `2 * Phi(3) - 1 = 0.9973002039367398`.
 
+Posterior model odds can be computed from the Bayes factor and a chosen prior
+signal probability. For example, the current JWST working prior
+`P(signal) = 0.1` implies a log-BF detection threshold of `log(0.9 / 0.1)`:
+
+```python
+odds = meldz.posterior_odds_summary(result["log_BF"], prior_prob_alt=0.1)
+sensitivity = meldz.posterior_odds_sensitivity(result["log_BF"])
+fig, ax = meldz.plot_posterior_odds_sensitivity(
+    sensitivity,
+    default_prior_prob_alt=0.1,
+)
+```
+
+The returned summary includes `log_posterior_odds`, posterior model
+probabilities, the equivalent `log_BF_detection_threshold`, and the resulting
+posterior-odds detection decision.
+
 Basic matplotlib helpers are exported for immediate visual checks:
 
 ```python

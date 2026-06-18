@@ -7,7 +7,7 @@ import pandas as pd
 from patsy import dmatrix
 from scipy.linalg import cho_factor, cho_solve
 from scipy.optimize import minimize
-from scipy.special import logsumexp
+from scipy.special import expit, logsumexp
 from scipy.stats import beta, multivariate_normal, norm
 
 
@@ -15,6 +15,43 @@ R_MVN_CDF_OPTIONS = {"maxpts": 25000, "abseps": 1.0e-3, "releps": 0.0}
 STRICT_MVN_CDF_OPTIONS = {"maxpts": 1000000, "abseps": 1.0e-10, "releps": 1.0e-10}
 THREE_SIGMA_CRED_MASS = 0.9973002039367398
 _WORKER_THREADPOOL_LIMIT = None
+
+
+def _validate_prior_prob_alt(prior_prob_alt):
+    prior_prob_alt = float(prior_prob_alt)
+    if not 0.0 < prior_prob_alt < 1.0:
+        raise ValueError("prior_prob_alt must be between 0 and 1")
+    return prior_prob_alt
+
+
+def posterior_odds_summary(log_BF, prior_prob_alt=0.1):
+    prior_prob_alt = _validate_prior_prob_alt(prior_prob_alt)
+    prior_prob_null = 1.0 - prior_prob_alt
+    log_prior_odds_alt_vs_null = np.log(prior_prob_alt) - np.log(prior_prob_null)
+    log_BF_detection_threshold = np.log(prior_prob_null) - np.log(prior_prob_alt)
+    log_posterior_odds = float(log_BF) + log_prior_odds_alt_vs_null
+    posterior_prob_alt = float(expit(log_posterior_odds))
+    posterior_prob_null = 1.0 - posterior_prob_alt
+    return {
+        "prior_prob_alt": prior_prob_alt,
+        "prior_prob_null": prior_prob_null,
+        "log_prior_odds_alt_vs_null": float(log_prior_odds_alt_vs_null),
+        "log_BF_detection_threshold": float(log_BF_detection_threshold),
+        "log_posterior_odds": float(log_posterior_odds),
+        "posterior_prob_alt": posterior_prob_alt,
+        "posterior_prob_null": posterior_prob_null,
+        "detected": bool(log_posterior_odds > 1.0e-12),
+    }
+
+
+def posterior_odds_sensitivity(log_BF, prior_prob_alt_grid=None):
+    if prior_prob_alt_grid is None:
+        prior_prob_alt_grid = np.linspace(0.01, 0.99, 99)
+    rows = [
+        {"log_BF": float(log_BF), **posterior_odds_summary(log_BF, prior)}
+        for prior in prior_prob_alt_grid
+    ]
+    return pd.DataFrame(rows)
 
 
 def _resolve_parallel_blas_threads(n_jobs, blas_threads):

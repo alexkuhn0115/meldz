@@ -130,6 +130,58 @@ def plot_redshift_posterior(posterior, zeta_col="zeta", weight_col="post_weight"
     return fig, ax
 
 
+def plot_posterior_odds_sensitivity(
+    sensitivity,
+    prior_col="prior_prob_alt",
+    threshold_col="log_BF_detection_threshold",
+    log_bf_col="log_BF",
+    default_prior_prob_alt=None,
+    ax=None,
+):
+    frame = _as_frame(sensitivity).sort_values(prior_col)
+    if frame.empty:
+        raise ValueError("sensitivity table must contain at least one row")
+
+    plt = _get_pyplot()
+    if ax is None:
+        fig, ax = plt.subplots(figsize=(7.2, 4.0))
+    else:
+        fig = ax.figure
+
+    prior = frame[prior_col].to_numpy(float)
+    threshold = frame[threshold_col].to_numpy(float)
+    log_bf = float(frame[log_bf_col].iloc[0])
+    detected = log_bf > threshold
+
+    ax.plot(prior, threshold, color="black", linewidth=1.5, label="Detection threshold")
+    ax.axhline(log_bf, color="0.35", linestyle="--", linewidth=1.2, label="Observed log BF")
+    if np.any(detected):
+        ax.fill_between(
+            prior,
+            threshold,
+            log_bf,
+            where=detected,
+            color="0.82",
+            alpha=0.8,
+            interpolate=True,
+            label="Detected",
+        )
+    if default_prior_prob_alt is not None:
+        ax.axvline(
+            float(default_prior_prob_alt),
+            color="0.15",
+            linestyle=":",
+            linewidth=1.1,
+            label="Default prior",
+        )
+    ax.axhline(0.0, color="0.75", linewidth=0.8)
+    ax.set_xlabel("Prior probability of signal")
+    ax.set_ylabel("log BF detection threshold")
+    ax.set_xlim(max(0.0, float(np.min(prior))), min(1.0, float(np.max(prior))))
+    ax.legend(frameon=False, loc="best")
+    return fig, ax
+
+
 def plot_posterior_predictive(
     summary,
     wavelength_col="wavelength",
