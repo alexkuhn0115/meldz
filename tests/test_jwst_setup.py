@@ -50,6 +50,8 @@ class JWSTSetupTests(unittest.TestCase):
 
         self.assertIn("posterior_odds_sensitivity", source)
         self.assertIn("plot_posterior_odds_sensitivity", source)
+        self.assertIn("active_line_intensities", source)
+        self.assertNotIn("from meldz.model import get_active", source)
 
     def test_public_jwst_setup_matches_r_parity_hyperparams(self):
         raw = meldz.prepare_jwst_dat_batch(

@@ -161,6 +161,65 @@ def get_active(lambdas, z_grid, hyperparams):
     }
 
 
+def active_line_intensities(hyperparams, zeta, eta_free):
+    """Expand active free eta values to physical emission-line intensities.
+
+    ``get_active`` is an internal helper that identifies the active free
+    parameters at a redshift. This user-facing helper keeps that convention but
+    returns a table over all physically active observed lines, including
+    fixed-ratio companion lines derived from their parent free line.
+    """
+    eta_free = np.asarray(eta_free, dtype=float).ravel()
+    active_obj = get_active(hyperparams.lambdas, np.array([float(zeta)]), hyperparams)
+    active_star = active_obj["active_star"].ravel().astype(bool)
+    active = active_obj["active"].ravel().astype(bool)
+    shift = active_obj["shift"].ravel().astype(float)
+    active_free_idx = np.where(active)[0]
+    if len(eta_free) != len(active_free_idx):
+        raise ValueError(
+            "eta_free has length "
+            f"{len(eta_free)}, but {len(active_free_idx)} active free line "
+            "intensities are required at this redshift"
+        )
+
+    intensity_by_idx = {}
+    parent_by_idx = {}
+    eta_iter = iter(eta_free)
+    for idx in active_free_idx:
+        value = float(next(eta_iter))
+        intensity_by_idx[idx] = value
+        parent_by_idx[idx] = idx
+
+    for idx in np.where(active_star & ~active)[0]:
+        eta_fac = float(hyperparams.eta_fac[idx])
+        parent = idx - 1
+        if eta_fac == 0.0 or parent not in intensity_by_idx:
+            continue
+        intensity_by_idx[idx] = eta_fac * intensity_by_idx[parent]
+        parent_by_idx[idx] = parent
+
+    rows = []
+    for idx in np.where(active_star)[0]:
+        if idx not in intensity_by_idx:
+            continue
+        parent = parent_by_idx[idx]
+        is_estimated = bool(active[idx])
+        rows.append(
+            {
+                "line": hyperparams.lines[idx],
+                "lab_wavelength_um": float(hyperparams.lab[idx]),
+                "observed_wavelength_um": float(shift[idx]),
+                "intensity": float(intensity_by_idx[idx]),
+                "intensity_source": "estimated" if is_estimated else "fixed_ratio",
+                "is_estimated": is_estimated,
+                "eta_fac": float(hyperparams.eta_fac[idx]),
+                "parent_line": hyperparams.lines[parent],
+                "parent_lab_wavelength_um": float(hyperparams.lab[parent]),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
 def remove_redundant_unit_rows(matrix, tol=1.0e-12):
     keep = np.ones(matrix.shape[0], dtype=bool)
     for j in range(matrix.shape[1]):
