@@ -47,14 +47,19 @@ class PosteriorOddsTests(unittest.TestCase):
 
     def test_plot_posterior_odds_sensitivity_returns_figure(self):
         table = meldz.posterior_odds_sensitivity(
-            log_BF=2.5,
-            prior_prob_alt_grid=[0.05, 0.1, 0.2],
+            log_BF=2.87035631215315,
         )
 
         fig, ax = meldz.plot_posterior_odds_sensitivity(table, default_prior_prob_alt=0.1)
 
         self.assertEqual(ax.get_xlabel(), "Prior probability of signal")
-        self.assertIn("log BF", ax.get_ylabel())
+        self.assertEqual(ax.get_ylabel(), "log posterior odds")
+        self.assertEqual(tuple(ax.get_xlim()), (0.0, 0.5))
+        tick_labels = [label.get_text() for label in ax.get_xticklabels()]
+        self.assertIn("0.054", tick_labels)
+        for label in ax.get_xticklabels():
+            if label.get_text() == "0.1":
+                self.assertEqual(label.get_fontweight(), "bold")
         fig.clf()
 
 

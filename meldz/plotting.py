@@ -133,9 +133,11 @@ def plot_redshift_posterior(posterior, zeta_col="zeta", weight_col="post_weight"
 def plot_posterior_odds_sensitivity(
     sensitivity,
     prior_col="prior_prob_alt",
-    threshold_col="log_BF_detection_threshold",
     log_bf_col="log_BF",
+    log_odds_col="log_posterior_odds",
     default_prior_prob_alt=None,
+    prior_min=0.0,
+    prior_max=0.5,
     ax=None,
 ):
     frame = _as_frame(sensitivity).sort_values(prior_col)
@@ -144,41 +146,90 @@ def plot_posterior_odds_sensitivity(
 
     plt = _get_pyplot()
     if ax is None:
-        fig, ax = plt.subplots(figsize=(7.2, 4.0))
+        fig, ax = plt.subplots(figsize=(8.4, 4.2))
     else:
         fig = ax.figure
 
-    prior = frame[prior_col].to_numpy(float)
-    threshold = frame[threshold_col].to_numpy(float)
     log_bf = float(frame[log_bf_col].iloc[0])
-    detected = log_bf > threshold
+    visible = frame.loc[
+        (frame[prior_col].astype(float) >= prior_min)
+        & (frame[prior_col].astype(float) <= prior_max)
+    ].copy()
+    if visible.empty:
+        raise ValueError("no sensitivity rows fall inside the requested prior range")
 
-    ax.plot(prior, threshold, color="black", linewidth=1.5, label="Detection threshold")
-    ax.axhline(log_bf, color="0.35", linestyle="--", linewidth=1.2, label="Observed log BF")
+    prior = visible[prior_col].to_numpy(float)
+    log_odds = visible[log_odds_col].to_numpy(float)
+    detected = visible["detected"].to_numpy(bool)
+
+    if log_bf >= 0.0:
+        exp_neg_log_bf = np.exp(-log_bf)
+        crossing_prior = exp_neg_log_bf / (1.0 + exp_neg_log_bf)
+    else:
+        crossing_prior = 1.0 / (1.0 + np.exp(log_bf))
+
+    ax.plot(prior, log_odds, color="black", linewidth=1.7, label="log posterior odds")
+    ax.axhline(0.0, color="0.25", linewidth=1.0, linestyle="--", label="decision boundary")
     if np.any(detected):
         ax.fill_between(
             prior,
-            threshold,
-            log_bf,
+            0.0,
+            log_odds,
             where=detected,
-            color="0.82",
-            alpha=0.8,
+            color="0.84",
+            alpha=0.85,
             interpolate=True,
-            label="Detected",
+            label="detected",
         )
     if default_prior_prob_alt is not None:
         ax.axvline(
             float(default_prior_prob_alt),
-            color="0.15",
+            color="0.05",
             linestyle=":",
-            linewidth=1.1,
-            label="Default prior",
+            linewidth=1.4,
+            label="default prior",
         )
-    ax.axhline(0.0, color="0.75", linewidth=0.8)
+        default_summary = frame.iloc[
+            np.argmin(np.abs(frame[prior_col].to_numpy(float) - float(default_prior_prob_alt)))
+        ]
+        ax.scatter(
+            [float(default_prior_prob_alt)],
+            [float(default_summary[log_odds_col])],
+            color="black",
+            s=28,
+            zorder=3,
+        )
+    if prior_min <= crossing_prior <= prior_max:
+        ax.axvline(
+            crossing_prior,
+            color="0.68",
+            linestyle="-",
+            linewidth=0.8,
+            label="crossing prior",
+        )
+
+    tick_cross = prior_min if crossing_prior < prior_min else crossing_prior
+    base_ticks = np.linspace(prior_min, prior_max, 6)
+    if default_prior_prob_alt is not None:
+        base_ticks = np.append(base_ticks, float(default_prior_prob_alt))
+    tick_values = sorted({round(float(tick), 3) for tick in np.append(base_ticks, tick_cross)})
+    tick_labels = []
+    for tick in tick_values:
+        if abs(tick - tick_cross) < 5.0e-4 and not np.any(np.isclose(tick, base_ticks)):
+            tick_labels.append(f"{tick:.3f}".rstrip("0").rstrip("."))
+        else:
+            tick_labels.append(f"{tick:.1f}")
+    ax.set_xticks(tick_values)
+    ax.set_xticklabels(tick_labels)
+    if default_prior_prob_alt is not None:
+        for label, tick in zip(ax.get_xticklabels(), tick_values):
+            if abs(tick - float(default_prior_prob_alt)) < 5.0e-4:
+                label.set_fontweight("bold")
+
     ax.set_xlabel("Prior probability of signal")
-    ax.set_ylabel("log BF detection threshold")
-    ax.set_xlim(max(0.0, float(np.min(prior))), min(1.0, float(np.max(prior))))
-    ax.legend(frameon=False, loc="best")
+    ax.set_ylabel("log posterior odds")
+    ax.set_xlim(prior_min, prior_max)
+    ax.legend(frameon=False, loc="upper left", bbox_to_anchor=(1.02, 0.96), borderaxespad=0)
     return fig, ax
 
 
