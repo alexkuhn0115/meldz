@@ -96,10 +96,12 @@ fit_summary.csv
 runtime_summary.csv
 hpd_set.csv
 zeta_posterior.csv
+posterior_odds_sensitivity.csv
 posterior_predictive_summary.csv
 posterior_parameter_draws.csv
 observed_spectrum.png
 map_fit.png
+posterior_odds_sensitivity.png
 posterior_predictive.png
 redshift_eta_summary.png
 ```

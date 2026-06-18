@@ -71,6 +71,15 @@ def parse_args():
     parser.add_argument("--n-parameter-draws", type=int, default=5000)
     parser.add_argument("--seed", type=int, default=20260617)
     parser.add_argument(
+        "--prior-prob-alt",
+        type=float,
+        default=0.1,
+        help=(
+            "Prior probability of the alternative/emission-line model used for "
+            "posterior odds reporting."
+        ),
+    )
+    parser.add_argument(
         "--output-dir",
         type=Path,
         default=ROOT / "outputs" / "jwst_fit",
@@ -106,13 +115,17 @@ def timed_step(rows, label):
     return Timer()
 
 
-def write_summary(result, out_dir):
+def write_summary(result, out_dir, prior_prob_alt=0.1):
+    odds = meldz.posterior_odds_summary(result["log_BF"], prior_prob_alt=prior_prob_alt)
     pd.DataFrame(
         [
             {
                 "log_BF": result["log_BF"],
+                "log_prior_odds_alt_vs_null": odds["log_prior_odds_alt_vs_null"],
+                "log_BF_detection_threshold": odds["log_BF_detection_threshold"],
+                "log_posterior_odds_alt_vs_null": odds["log_posterior_odds"],
+                "detected": odds["detected"],
                 "zeta_hat": result["zeta_hat"],
-                "zeta_post_mean": result["zeta_post_mean"],
                 "delta_hat": result["delta_hat"],
                 "sigma2": result["sigma2"],
                 "sigma2_source": result["sigma2_source"],
@@ -158,7 +171,7 @@ def main():
         f"blas_threads={blas_threads}."
     )
 
-    print("[1/5] Fitting redshift and line-width grid...")
+    print("[1/6] Fitting redshift and line-width grid...")
     with timed_step(timing_rows, "fit"):
         result = meldz.fit(
             y,
@@ -171,16 +184,16 @@ def main():
             blas_threads=blas_threads,
         )
 
-    print("[2/5] Writing fit summaries...")
+    print("[2/6] Writing fit summaries...")
     with timed_step(timing_rows, "write fit summaries"):
-        write_summary(result, out_dir)
+        write_summary(result, out_dir, prior_prob_alt=args.prior_prob_alt)
 
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    print("[3/5] Creating observed-spectrum and MAP-fit plots...")
+    print("[3/6] Creating observed-spectrum and MAP-fit plots...")
     with timed_step(timing_rows, "spectrum and MAP-fit plots"):
         fig, _ax = meldz.plot_spectrum(data)
         save_fig(fig, out_dir / "observed_spectrum.png")
@@ -190,7 +203,22 @@ def main():
         save_fig(fig, out_dir / "map_fit.png")
         plt.close(fig)
 
-    print("[4/5] Drawing posterior predictive samples and plot...")
+    print("[4/6] Creating posterior-odds sensitivity plot...")
+    with timed_step(timing_rows, "posterior odds sensitivity"):
+        sensitivity = meldz.posterior_odds_sensitivity(result["log_BF"])
+        sensitivity.to_csv(
+            out_dir / "posterior_odds_sensitivity.csv",
+            index=False,
+            float_format=CSV_FLOAT_FORMAT,
+        )
+        fig, _ax = meldz.plot_posterior_odds_sensitivity(
+            sensitivity,
+            default_prior_prob_alt=args.prior_prob_alt,
+        )
+        fig.savefig(out_dir / "posterior_odds_sensitivity.png", dpi=180, bbox_inches="tight")
+        plt.close(fig)
+
+    print("[5/6] Drawing posterior predictive samples and plot...")
     with timed_step(timing_rows, "posterior predictive draws and plot"):
         predictive_draws = meldz.sample_posterior_predictive(
             y,
@@ -209,7 +237,7 @@ def main():
         save_fig(fig, out_dir / "posterior_predictive.png")
         plt.close(fig)
 
-    print("[5/5] Drawing posterior parameter samples and redshift/eta plot...")
+    print("[6/6] Drawing posterior parameter samples and redshift/eta plot...")
     with timed_step(timing_rows, "posterior parameter draws and redshift/eta plot"):
         parameter_draws = meldz.sample_posterior_parameters(
             y,

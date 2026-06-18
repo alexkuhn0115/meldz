@@ -1,4 +1,5 @@
 import unittest
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -30,6 +31,25 @@ class JWSTSetupTests(unittest.TestCase):
         self.assertIn("prepared JWST spectrum", completed.stdout)
         self.assertIn("--prepared-csv", completed.stdout)
         self.assertIn("--object-id", completed.stdout)
+
+    def test_fit_jwst_spectrum_example_writes_posterior_odds_outputs(self):
+        script = (ROOT / "examples" / "fit_jwst_spectrum.py").read_text()
+
+        self.assertIn("posterior_odds_sensitivity.csv", script)
+        self.assertIn("posterior_odds_sensitivity.png", script)
+        self.assertIn("plot_posterior_odds_sensitivity", script)
+
+    def test_single_spectrum_notebook_includes_posterior_odds_plot(self):
+        notebook = json.loads(
+            (ROOT / "examples" / "jwst_single_spectrum_walkthrough.ipynb").read_text()
+        )
+        source = "\n".join(
+            "".join(cell.get("source", []))
+            for cell in notebook["cells"]
+        )
+
+        self.assertIn("posterior_odds_sensitivity", source)
+        self.assertIn("plot_posterior_odds_sensitivity", source)
 
     def test_public_jwst_setup_matches_r_parity_hyperparams(self):
         raw = meldz.prepare_jwst_dat_batch(
