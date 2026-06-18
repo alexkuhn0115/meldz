@@ -62,6 +62,19 @@ class PosteriorOddsTests(unittest.TestCase):
                 self.assertEqual(label.get_fontweight(), "bold")
         fig.clf()
 
+    def test_plot_posterior_odds_suppresses_zero_tick_near_crossing_label(self):
+        table = meldz.posterior_odds_sensitivity(
+            log_BF=math.log(1.0 / 0.009 - 1.0),
+        )
+
+        fig, ax = meldz.plot_posterior_odds_sensitivity(table, default_prior_prob_alt=0.1)
+
+        tick_labels = [label.get_text() for label in ax.get_xticklabels()]
+        self.assertIn("0.009", tick_labels)
+        self.assertNotIn("0", tick_labels)
+        self.assertNotIn("0.0", tick_labels)
+        fig.clf()
+
 
 if __name__ == "__main__":
     unittest.main()

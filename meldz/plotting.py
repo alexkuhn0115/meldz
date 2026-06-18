@@ -214,9 +214,16 @@ def plot_posterior_odds_sensitivity(
         base_ticks = np.append(base_ticks, float(default_prior_prob_alt))
     tick_values = sorted({round(float(tick), 3) for tick in np.append(base_ticks, tick_cross)})
     tick_labels = []
+    suppress_min_label = (
+        prior_min <= crossing_prior <= prior_max
+        and crossing_prior > prior_min
+        and crossing_prior - prior_min < 0.015
+    )
     for tick in tick_values:
         if abs(tick - tick_cross) < 5.0e-4 and not np.any(np.isclose(tick, base_ticks)):
             tick_labels.append(f"{tick:.3f}".rstrip("0").rstrip("."))
+        elif suppress_min_label and abs(tick - prior_min) < 5.0e-4:
+            tick_labels.append("")
         else:
             tick_labels.append(f"{tick:.1f}")
     ax.set_xticks(tick_values)
