@@ -469,7 +469,7 @@ class StructuralParityTests(unittest.TestCase):
                 )
                 expected = pd.read_csv(spec_dir / "hpd_set.csv")
                 np.testing.assert_allclose(
-                    got[["lower", "upper", "mass"]].to_numpy(float),
+                    got[["grid_lower", "grid_upper", "mass"]].to_numpy(float),
                     expected[["lower", "upper", "mass"]].to_numpy(float),
                     rtol=1.0e-12,
                     atol=1.0e-12,

@@ -755,10 +755,31 @@ def summarize_param_grid(param_grid):
     }
 
 
-def hpd_grid_multimodal(zeta, post_probs, cred_mass=0.95):
+def hpd_grid_multimodal(zeta, post_probs, cred_mass=0.95, cell_width=None):
+    """Construct HPD components from grid cells ordered by posterior mass.
+
+    ``grid_lower`` and ``grid_upper`` retain the first and last selected grid
+    centers. ``lower`` and ``upper`` are the corresponding cell edges, defined
+    by midpoints between neighboring grid values, so every selected point
+    contributes its represented cell width. A one-point grid has no neighbors
+    and therefore requires its known quadrature ``cell_width``.
+    """
     zeta = np.asarray(zeta, dtype=float)
     post_probs = np.asarray(post_probs, dtype=float)
     post_probs = post_probs / np.sum(post_probs)
+
+    if zeta.size == 1:
+        if cell_width is None or float(cell_width) <= 0.0:
+            raise ValueError("a positive cell_width is required for a one-point zeta grid")
+        half_width = 0.5 * float(cell_width)
+        cell_edges = np.array([zeta[0] - half_width, zeta[0] + half_width])
+    else:
+        cell_edges = np.empty(zeta.size + 1, dtype=float)
+        cell_edges[1:-1] = 0.5 * (zeta[:-1] + zeta[1:])
+        cell_edges[0] = zeta[0] - 0.5 * (zeta[1] - zeta[0])
+        cell_edges[-1] = zeta[-1] + 0.5 * (zeta[-1] - zeta[-2])
+    if np.any(np.diff(zeta) <= 0.0):
+        raise ValueError("zeta grid points must be strictly increasing")
 
     order = np.argsort(-post_probs)
     cumprob = np.cumsum(post_probs[order])
@@ -774,15 +795,32 @@ def hpd_grid_multimodal(zeta, post_probs, cred_mass=0.95):
         at_end = i == include.size - 1
         if start is not None and ((not value) or at_end):
             end = i if value and at_end else i - 1
+            lower = float(cell_edges[start])
+            upper = float(cell_edges[end + 1])
             rows.append(
                 {
-                    "lower": float(zeta[start]),
-                    "upper": float(zeta[end]),
+                    "lower": lower,
+                    "upper": upper,
+                    "grid_lower": float(zeta[start]),
+                    "grid_upper": float(zeta[end]),
                     "mass": float(np.sum(post_probs[start : end + 1])),
+                    "n_grid_points": int(end - start + 1),
+                    "width": upper - lower,
                 }
             )
             start = None
-    return pd.DataFrame(rows, columns=["lower", "upper", "mass"])
+    return pd.DataFrame(
+        rows,
+        columns=[
+            "lower",
+            "upper",
+            "grid_lower",
+            "grid_upper",
+            "mass",
+            "n_grid_points",
+            "width",
+        ],
+    )
 
 
 def scaled_beta_logpdf(x, shape1, shape2, lower, upper):
@@ -1084,6 +1122,7 @@ def fit_linedet_grid(
         summary["zeta_posterior"]["zeta"].to_numpy(float),
         summary["zeta_posterior"]["post_weight"].to_numpy(float),
         cred_mass=cred_mass,
+        cell_width=zeta_resolution,
     )
     delta_summary = estimate_delta_at_zeta(
         y,
