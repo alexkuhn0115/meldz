@@ -92,6 +92,8 @@ class Hyperparams:
     b4: float
     a2_vec: np.ndarray
     b2_vec: np.ndarray
+    line_width_transition: float | None = None
+    blue_to_red_width_ratio: float = 1.0
 
 
 def lab_to_shift(lab, z):
@@ -281,6 +283,24 @@ def normal_pdf(x, mean, sd):
     return np.exp(-0.5 * ((x - mean) / sd) ** 2) / (sd * np.sqrt(2.0 * np.pi))
 
 
+def _line_width_scales(means, hyperparams):
+    ratio = float(hyperparams.blue_to_red_width_ratio)
+    transition = hyperparams.line_width_transition
+    if ratio <= 0.0:
+        raise ValueError("blue_to_red_width_ratio must be positive")
+    if transition is None:
+        if ratio != 1.0:
+            raise ValueError(
+                "line_width_transition is required when "
+                "blue_to_red_width_ratio is not 1"
+            )
+        return np.ones_like(means, dtype=float)
+    transition = float(transition)
+    if not np.isfinite(transition):
+        raise ValueError("line_width_transition must be finite")
+    return np.where(np.asarray(means) < transition, ratio, 1.0)
+
+
 def compute_phi_matrix(zeta, delta, hyperparams):
     active_obj = get_active(hyperparams.lambdas, np.array([zeta]), hyperparams)
     active_star = active_obj["active_star"].ravel()
@@ -290,11 +310,12 @@ def compute_phi_matrix(zeta, delta, hyperparams):
         return np.zeros((hyperparams.lambdas.size, 0))
 
     means = lab_to_shift(hyperparams.lab, zeta)
-    stdev = np.median(np.diff(hyperparams.lambdas)) * delta
+    base_stdev = np.median(np.diff(hyperparams.lambdas)) * delta
+    stdev = base_stdev * _line_width_scales(means, hyperparams)
     phi_full = normal_pdf(
         hyperparams.lambdas[:, None],
         means[None, :],
-        stdev,
+        stdev[None, :],
     )
 
     n_lines = hyperparams.lab.size
