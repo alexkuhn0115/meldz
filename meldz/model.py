@@ -92,6 +92,7 @@ class Hyperparams:
     b4: float
     a2_vec: np.ndarray
     b2_vec: np.ndarray
+    ratio_constraints: tuple = ()
     line_width_transition: float | None = None
     blue_to_red_width_ratio: float = 1.0
 
@@ -242,22 +243,61 @@ def remove_redundant_unit_rows(matrix, tol=1.0e-12):
     return matrix[keep]
 
 
-def get_constraints(active_idx):
+_BALMER_CONSTRAINTS = (
+    (("Hgamma", 0.4341684), ("Hbeta", 0.4862683), 2.173913),
+    (("Hbeta", 0.4862683), ("Halpha", 0.6564610), 2.86),
+)
+
+
+def _line_catalog_index(hyperparams, identity):
+    name, wavelength = identity
+    matches = [
+        index + 1
+        for index, (candidate_name, candidate_wavelength) in enumerate(
+            zip(hyperparams.lines, hyperparams.lab)
+        )
+        if candidate_name == name
+        and np.isclose(candidate_wavelength, wavelength, rtol=0.0, atol=5.0e-8)
+    ]
+    if len(matches) > 1:
+        raise ValueError(
+            f"line identity {name} at {wavelength} microns is not unique"
+        )
+    return matches[0] if matches else None
+
+
+def get_constraints(active_idx, hyperparams):
     active_idx = np.asarray(active_idx, dtype=int)
     m = active_idx.size
     D = np.eye(m)
 
-    if {3, 4}.issubset(set(active_idx)):
+    active_set = set(active_idx)
+    for weaker_identity, stronger_identity, minimum_ratio in _BALMER_CONSTRAINTS:
+        weaker = _line_catalog_index(hyperparams, weaker_identity)
+        stronger = _line_catalog_index(hyperparams, stronger_identity)
+        if weaker is None or stronger is None:
+            continue
+        if not {weaker, stronger}.issubset(active_set):
+            continue
         row = np.zeros(m)
-        row[np.where(active_idx == 4)[0][0]] = 1.0
-        row[np.where(active_idx == 3)[0][0]] = -2.173913
+        row[np.where(active_idx == stronger)[0][0]] = 1.0
+        row[np.where(active_idx == weaker)[0][0]] = -minimum_ratio
         D = np.vstack([D, row])
 
-    if {4, 7}.issubset(set(active_idx)):
-        row = np.zeros(m)
-        row[np.where(active_idx == 7)[0][0]] = 1.0
-        row[np.where(active_idx == 4)[0][0]] = -2.86
-        D = np.vstack([D, row])
+    for left_identity, right_identity, lower, upper in hyperparams.ratio_constraints:
+        left = _line_catalog_index(hyperparams, left_identity)
+        right = _line_catalog_index(hyperparams, right_identity)
+        if left is None or right is None:
+            continue
+        if not {left, right}.issubset(active_set):
+            continue
+        lower_row = np.zeros(m)
+        lower_row[np.where(active_idx == left)[0][0]] = 1.0
+        lower_row[np.where(active_idx == right)[0][0]] = -lower
+        upper_row = np.zeros(m)
+        upper_row[np.where(active_idx == left)[0][0]] = -1.0 / upper
+        upper_row[np.where(active_idx == right)[0][0]] = 1.0
+        D = np.vstack([D, lower_row, upper_row])
 
     D = remove_redundant_unit_rows(D)
     d = np.zeros(D.shape[0])
@@ -697,7 +737,7 @@ def compute_alt_loge_point(
     Sigma_star = Sigma_star_base + (W_orth * b2_sq) @ W_orth.T
     logp_star = log_mvn_density(y, mu_star, Sigma_star)
 
-    D, d = get_constraints(active_idx)
+    D, d = get_constraints(active_idx, hyperparams)
     mean_prior = D @ a2_active
     Sigma_prior = (D * b2_sq) @ D.T
     log_prob_prior = mvn_upper_orthant_logprob(

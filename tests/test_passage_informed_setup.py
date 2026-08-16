@@ -1,0 +1,233 @@
+import unittest
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+import meldz
+from meldz.model import get_constraints
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class PassageInformedSetupTests(unittest.TestCase):
+    def setUp(self):
+        self.data = pd.DataFrame(
+            {
+                "wavelength": [1.0, 1.1, 1.2],
+                "flux": [0.0, 1.0, 0.0],
+                "err": [0.2, 0.2, 0.2],
+            }
+        )
+
+    def test_submitted_setup_is_unchanged(self):
+        hp = meldz.build_jwst_setup(self.data).hyperparams
+        np.testing.assert_allclose(hp.eta_fac[[1, 5, 9, 11]], [1.0, 2.98, 1.355, 2.5])
+        np.testing.assert_allclose(hp.a2_vec[[4, 5, 6]], [0.2, 0.596, 0.2])
+
+    def test_passage_setup_has_transparent_component_hyperparameters(self):
+        hp = meldz.build_passage_informed_jwst_setup(self.data).hyperparams
+        idx = {(name, round(wave, 7)): i for i, (name, wave) in enumerate(zip(hp.lines, hp.lab))}
+
+        o3_blue = idx[("OIII", round(0.4960295, 7))]
+        o3_red = idx[("OIII", round(0.5008240, 7))]
+        halpha = idx[("Halpha", round(0.6564610, 7))]
+        self.assertAlmostEqual(hp.a2_vec[o3_red], 0.75 * hp.a2_vec[halpha])
+        self.assertAlmostEqual(hp.b2_vec[o3_red], 0.75 * hp.b2_vec[halpha])
+        self.assertAlmostEqual(hp.a2_vec[o3_blue], 0.25 * hp.a2_vec[halpha])
+        self.assertAlmostEqual(hp.b2_vec[o3_blue], 0.25 * hp.b2_vec[halpha])
+
+        weak_unscaled = [2, 3, 7, 12, 13]
+        np.testing.assert_allclose(hp.a2_vec[weak_unscaled], 0.02)
+        np.testing.assert_allclose(hp.b2_vec[weak_unscaled], 0.01)
+
+    def test_passage_setup_calibrates_priors_by_total_feature(self):
+        hp = meldz.build_passage_informed_jwst_setup(
+            self.data,
+            line_inventory="candidate_default",
+            weak_location=0.08,
+            weak_scale=0.04,
+            strong_location=0.2,
+            strong_scale=0.1,
+        ).hyperparams
+        idx = {
+            (name, round(wave, 7)): i
+            for i, (name, wave) in enumerate(zip(hp.lines, hp.lab))
+        }
+
+        o2_blue = idx[("OII", round(0.3727092, 7))]
+        o2_red = idx[("OII", round(0.3729875, 7))]
+        o3_blue = idx[("OIII", round(0.4960295, 7))]
+        o3_red = idx[("OIII", round(0.5008240, 7))]
+        halpha = idx[("Halpha", round(0.6564610, 7))]
+        s2_blue = idx[("SII", round(0.6718290, 7))]
+        s2_red = idx[("SII", round(0.6732670, 7))]
+        s3_blue = idx[("[SIII]", round(0.9071100, 7))]
+        s3_red = idx[("[SIII]", round(0.9533200, 7))]
+
+        np.testing.assert_allclose(hp.a2_vec[[o3_blue, o3_red]], [0.05, 0.15])
+        np.testing.assert_allclose(hp.b2_vec[[o3_blue, o3_red]], [0.025, 0.075])
+        self.assertAlmostEqual(hp.a2_vec[halpha], 0.2)
+        self.assertAlmostEqual(hp.b2_vec[halpha], 0.1)
+
+        np.testing.assert_allclose(hp.a2_vec[[o2_blue, o2_red]], [0.04, 0.04])
+        np.testing.assert_allclose(
+            hp.b2_vec[[o2_blue, o2_red]],
+            [0.04 / np.sqrt(2.0), 0.04 / np.sqrt(2.0)],
+        )
+
+        s2_ratio = 1.355
+        s2_weights = np.array([1.0, s2_ratio]) / (1.0 + s2_ratio)
+        s2_scales = 0.04 * s2_weights / np.linalg.norm(s2_weights)
+        np.testing.assert_allclose(
+            hp.a2_vec[[s2_blue, s2_red]], 0.08 * s2_weights
+        )
+        np.testing.assert_allclose(hp.b2_vec[[s2_blue, s2_red]], s2_scales)
+
+        np.testing.assert_allclose(
+            hp.a2_vec[[s3_blue, s3_red]],
+            [0.08 / 3.48, 2.48 * 0.08 / 3.48],
+        )
+        np.testing.assert_allclose(
+            hp.b2_vec[[s3_blue, s3_red]],
+            [0.04 / 3.48, 2.48 * 0.04 / 3.48],
+        )
+
+        self.assertAlmostEqual(np.sum(hp.a2_vec[[o2_blue, o2_red]]), 0.08)
+        self.assertAlmostEqual(np.linalg.norm(hp.b2_vec[[o2_blue, o2_red]]), 0.04)
+        self.assertAlmostEqual(np.sum(hp.a2_vec[[s2_blue, s2_red]]), 0.08)
+        self.assertAlmostEqual(np.linalg.norm(hp.b2_vec[[s2_blue, s2_red]]), 0.04)
+        self.assertAlmostEqual(np.sum(hp.a2_vec[[o3_blue, o3_red]]), 0.2)
+        self.assertAlmostEqual(np.sum(hp.b2_vec[[o3_blue, o3_red]]), 0.1)
+        self.assertAlmostEqual(np.sum(hp.a2_vec[[s3_blue, s3_red]]), 0.08)
+        self.assertAlmostEqual(np.sum(hp.b2_vec[[s3_blue, s3_red]]), 0.04)
+
+    def test_passage_setup_uses_variable_oii_and_sii_ratios(self):
+        hp = meldz.build_passage_informed_jwst_setup(self.data).hyperparams
+        np.testing.assert_allclose(hp.eta_fac[[0, 1, 8, 9]], 0.0)
+        active_idx = np.arange(1, len(hp.lab) + 1)
+        D, _ = get_constraints(active_idx, hp)
+
+        expected_rows = []
+        for left, right, lower, upper in [(0, 1, 0.38, 1.50), (8, 9, 0.42, 1.47)]:
+            lower_row = np.zeros(len(hp.lab))
+            lower_row[left], lower_row[right] = 1.0, -lower
+            upper_row = np.zeros(len(hp.lab))
+            upper_row[left], upper_row[right] = -1.0 / upper, 1.0
+            expected_rows.extend([lower_row, upper_row])
+        for expected in expected_rows:
+            self.assertTrue(any(np.allclose(row, expected) for row in D))
+        self.assertEqual(np.linalg.matrix_rank(D), D.shape[0])
+
+    def test_passage_setup_uses_passage_fixed_ratios(self):
+        hp = meldz.build_passage_informed_jwst_setup(self.data).hyperparams
+        self.assertAlmostEqual(hp.eta_fac[5], 3.0)
+        self.assertAlmostEqual(hp.eta_fac[11], 2.48)
+
+    def test_passage_setup_accepts_scale_consistent_strong_prior(self):
+        hp = meldz.build_passage_informed_jwst_setup(
+            self.data,
+            line_inventory="passage_core",
+            strong_scale=0.1,
+        ).hyperparams
+        idx = {(name, round(wave, 7)): i for i, (name, wave) in enumerate(zip(hp.lines, hp.lab))}
+
+        o3_blue = idx[("OIII", round(0.4960295, 7))]
+        o3_red = idx[("OIII", round(0.5008240, 7))]
+        halpha = idx[("Halpha", round(0.6564610, 7))]
+        self.assertAlmostEqual(hp.b2_vec[halpha], 0.1)
+        self.assertAlmostEqual(hp.b2_vec[o3_red], 0.075)
+        self.assertAlmostEqual(hp.b2_vec[o3_blue], 0.025)
+        self.assertAlmostEqual(hp.a2_vec[halpha], 0.2)
+
+    def test_passage_setup_accepts_scale_consistent_diffuse_prior(self):
+        hp = meldz.build_passage_informed_jwst_setup(
+            self.data,
+            line_inventory="passage_core",
+            weak_scale=0.1,
+            strong_scale=1.0,
+        ).hyperparams
+        idx = {(name, round(wave, 7)): i for i, (name, wave) in enumerate(zip(hp.lines, hp.lab))}
+
+        oii_blue = idx[("OII", round(0.3727092, 7))]
+        halpha = idx[("Halpha", round(0.6564610, 7))]
+        self.assertAlmostEqual(hp.b2_vec[oii_blue], 0.1 / np.sqrt(2.0))
+        self.assertAlmostEqual(hp.b2_vec[halpha], 1.0)
+
+    def test_passage_setup_accepts_custom_weak_location_and_scale(self):
+        hp = meldz.build_passage_informed_jwst_setup(
+            self.data,
+            line_inventory="passage_core",
+            weak_location=0.04,
+            weak_scale=0.02,
+            strong_scale=0.1,
+        ).hyperparams
+        idx = {(name, round(wave, 7)): i for i, (name, wave) in enumerate(zip(hp.lines, hp.lab))}
+
+        oii_blue = idx[("OII", round(0.3727092, 7))]
+        halpha = idx[("Halpha", round(0.6564610, 7))]
+        self.assertAlmostEqual(hp.a2_vec[oii_blue], 0.02)
+        self.assertAlmostEqual(hp.b2_vec[oii_blue], 0.02 / np.sqrt(2.0))
+        self.assertAlmostEqual(hp.a2_vec[halpha], 0.2)
+        self.assertAlmostEqual(hp.b2_vec[halpha], 0.1)
+
+    def test_passage_setup_supports_named_line_inventories(self):
+        core = meldz.build_passage_informed_jwst_setup(
+            self.data, line_inventory="passage_core"
+        ).hyperparams
+        candidate = meldz.build_passage_informed_jwst_setup(
+            self.data, line_inventory="candidate_default"
+        ).hyperparams
+        expanded = meldz.build_passage_informed_jwst_setup(
+            self.data, line_inventory="expanded_weak"
+        ).hyperparams
+
+        self.assertEqual(
+            set(core.lines),
+            {"OII", "Hbeta", "OIII", "Halpha", "[SIII]", "PaBeta", "PaAlpha"},
+        )
+        self.assertIn("PaAlpha", candidate.lines)
+        self.assertNotIn("NeIII", candidate.lines)
+        self.assertEqual(
+            set(expanded.lines).difference(candidate.lines),
+            {"NeIII", "Hdelta", "PaGamma"},
+        )
+
+        for name in ("NeIII", "Hdelta", "PaGamma"):
+            index = expanded.lines.index(name)
+            self.assertAlmostEqual(expanded.a2_vec[index], 0.02)
+            self.assertAlmostEqual(expanded.b2_vec[index], 0.01)
+            self.assertEqual(expanded.eta_fac[index], 0.0)
+
+    def test_feature_level_setup_has_finite_one_point_marginal_likelihood(self):
+        data = meldz.read_jwst_dat(
+            ROOT
+            / "examples"
+            / "raw_jwst_dat"
+            / "Par028_00004.specG115pG150pG200_1D.dat"
+        )
+        setup = meldz.build_passage_informed_jwst_setup(
+            data,
+            line_inventory="passage_core",
+            weak_location=0.08,
+            weak_scale=0.04,
+            strong_location=0.2,
+            strong_scale=0.1,
+            zeta_grid=np.array([1.75]),
+            delta_grid=np.array([2.0]),
+        )
+        result = meldz.fit(
+            data["flux"].to_numpy(float),
+            setup.hyperparams,
+            setup.zeta_grid,
+            setup.delta_grid,
+            zeta_resolution=setup.zeta_resolution,
+            n_jobs=1,
+        )
+        self.assertTrue(np.isfinite(result["log_evidence_alt"]))
+        self.assertTrue(np.isfinite(result["log_BF"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

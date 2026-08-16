@@ -44,6 +44,7 @@ from meldz.plotting import (
 )
 from meldz.presets import (
     JWSTSetup,
+    build_passage_informed_jwst_setup,
     build_jwst_setup,
 )
 
@@ -60,6 +61,7 @@ __all__ = [
     "compute_background_posterior",
     "compute_null_model",
     "build_jwst_setup",
+    "build_passage_informed_jwst_setup",
     "estimate_delta_at_zeta",
     "estimate_eta_at_zeta",
     "estimate_sigma2",

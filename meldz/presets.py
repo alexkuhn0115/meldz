@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from dataclasses import replace
 
 import numpy as np
 import pandas as pd
@@ -93,6 +94,54 @@ JWST_LINE_PRIORS = pd.DataFrame(
     }
 )
 
+PASSAGE_WEAK_LOCATION = 0.02
+PASSAGE_WEAK_SCALE = 0.01
+PASSAGE_STRONG_LOCATION = 0.2
+PASSAGE_STRONG_SCALE = 1.0
+PASSAGE_OII_REFERENCE_RATIO = 1.0
+PASSAGE_SII_REFERENCE_RATIO = 1.355
+PASSAGE_OIII_EXACT_RATIO = 3.0
+PASSAGE_SIII_EXACT_RATIO = 2.48
+PASSAGE_RATIO_CONSTRAINTS = (
+    (("OII", 0.3727092), ("OII", 0.3729875), 0.38, 1.50),
+    (("SII", 0.6718290), ("SII", 0.6732670), 0.42, 1.47),
+)
+PASSAGE_LINE_INVENTORIES = {
+    "passage_core": {
+        "OII",
+        "Hbeta",
+        "OIII",
+        "Halpha",
+        "[SIII]",
+        "PaBeta",
+        "PaAlpha",
+    },
+    "candidate_default": set(JWST_LINE_TABLE["line_name"]).union({"PaAlpha"}),
+    "expanded_weak": set(JWST_LINE_TABLE["line_name"]).union(
+        {"PaAlpha", "NeIII", "Hdelta", "PaGamma"}
+    ),
+}
+PASSAGE_ADDITIONAL_LINES = pd.DataFrame(
+    {
+        "lab_wavelength": [0.3868760, 0.4101734, 1.0941100, 1.8756100],
+        "line_name": ["NeIII", "Hdelta", "PaGamma", "PaAlpha"],
+    }
+)
+
+
+def _fixed_ratio_feature_hyperparameters(total_location, total_scale, ratio):
+    first_weight = 1.0 / (1.0 + float(ratio))
+    weights = np.array([first_weight, float(ratio) * first_weight])
+    return weights * float(total_location), weights * float(total_scale)
+
+
+def _free_ratio_feature_hyperparameters(total_location, total_scale, ratio):
+    weights = np.array([1.0, float(ratio)], dtype=float)
+    weights /= weights.sum()
+    locations = weights * float(total_location)
+    scales = weights / np.linalg.norm(weights) * float(total_scale)
+    return locations, scales
+
 JWST_MISSING_INTERVALS = np.array(
     [
         [1.28, 1.33],
@@ -184,3 +233,113 @@ def build_jwst_setup(
         delta_grid=np.asarray(JWST_DELTA_GRID if delta_grid is None else delta_grid, dtype=float),
         zeta_resolution=float(zeta_resolution),
     )
+
+
+def build_passage_informed_jwst_setup(
+    data,
+    *,
+    line_inventory="candidate_default",
+    weak_location=PASSAGE_WEAK_LOCATION,
+    weak_scale=PASSAGE_WEAK_SCALE,
+    strong_location=PASSAGE_STRONG_LOCATION,
+    strong_scale=PASSAGE_STRONG_SCALE,
+    zeta_grid=None,
+    delta_grid=None,
+    zeta_resolution=JWST_ZETA_RESOLUTION,
+):
+    """Build the PASSAGE-informed prior-sensitivity specification."""
+    setup = build_jwst_setup(
+        data,
+        zeta_grid=zeta_grid,
+        delta_grid=delta_grid,
+        zeta_resolution=zeta_resolution,
+    )
+    if line_inventory not in PASSAGE_LINE_INVENTORIES:
+        choices = ", ".join(sorted(PASSAGE_LINE_INVENTORIES))
+        raise ValueError(f"line_inventory must be one of: {choices}")
+    if weak_location < 0.0 or strong_location < 0.0:
+        raise ValueError("weak_location and strong_location must be nonnegative")
+    if weak_scale <= 0.0 or strong_scale <= 0.0:
+        raise ValueError("weak_scale and strong_scale must be positive")
+
+    hp = setup.hyperparams
+    line_table = pd.concat(
+        [JWST_LINE_TABLE[["lab_wavelength", "line_name"]], PASSAGE_ADDITIONAL_LINES],
+        ignore_index=True,
+    )
+    line_table = line_table.loc[
+        line_table["line_name"].isin(PASSAGE_LINE_INVENTORIES[line_inventory])
+    ].sort_values("lab_wavelength", ignore_index=True)
+
+    lines = line_table["line_name"].astype(str).tolist()
+    lab = line_table["lab_wavelength"].to_numpy(float)
+    eta_fac = np.zeros(len(line_table), dtype=float)
+    a2_vec = np.full(len(line_table), weak_location, dtype=float)
+    b2_vec = np.full(len(line_table), weak_scale, dtype=float)
+
+    def line_index(name, wavelength):
+        matches = np.where(
+            (line_table["line_name"].to_numpy() == name)
+            & np.isclose(lab, wavelength, rtol=0.0, atol=5.0e-8)
+        )[0]
+        return int(matches[0]) if matches.size else None
+
+    oii_blue = line_index("OII", 0.3727092)
+    oii_red = line_index("OII", 0.3729875)
+    oiii_blue = line_index("OIII", 0.4960295)
+    oiii_red = line_index("OIII", 0.5008240)
+    halpha = line_index("Halpha", 0.6564610)
+    sii_blue = line_index("SII", 0.6718290)
+    sii_red = line_index("SII", 0.6732670)
+    siii_blue = line_index("[SIII]", 0.9071100)
+    siii_red = line_index("[SIII]", 0.9533200)
+    if oii_blue is not None and oii_red is not None:
+        locations, scales = _free_ratio_feature_hyperparameters(
+            weak_location,
+            weak_scale,
+            PASSAGE_OII_REFERENCE_RATIO,
+        )
+        a2_vec[[oii_blue, oii_red]] = locations
+        b2_vec[[oii_blue, oii_red]] = scales
+    if oiii_blue is not None and oiii_red is not None:
+        eta_fac[oiii_red] = PASSAGE_OIII_EXACT_RATIO
+        locations, scales = _fixed_ratio_feature_hyperparameters(
+            strong_location,
+            strong_scale,
+            PASSAGE_OIII_EXACT_RATIO,
+        )
+        a2_vec[[oiii_blue, oiii_red]] = locations
+        b2_vec[[oiii_blue, oiii_red]] = scales
+    if halpha is not None:
+        a2_vec[halpha] = strong_location
+        b2_vec[halpha] = strong_scale
+    if sii_blue is not None and sii_red is not None:
+        locations, scales = _free_ratio_feature_hyperparameters(
+            weak_location,
+            weak_scale,
+            PASSAGE_SII_REFERENCE_RATIO,
+        )
+        a2_vec[[sii_blue, sii_red]] = locations
+        b2_vec[[sii_blue, sii_red]] = scales
+    if siii_blue is not None and siii_red is not None:
+        eta_fac[siii_red] = PASSAGE_SIII_EXACT_RATIO
+        locations, scales = _fixed_ratio_feature_hyperparameters(
+            weak_location,
+            weak_scale,
+            PASSAGE_SIII_EXACT_RATIO,
+        )
+        a2_vec[[siii_blue, siii_red]] = locations
+        b2_vec[[siii_blue, siii_red]] = scales
+
+    hyperparams = replace(
+        hp,
+        lab=lab,
+        lines=lines,
+        eta_fac=eta_fac,
+        lab_free_ind=np.where(eta_fac == 0.0)[0] + 1,
+        lab_fix_ind=np.where(eta_fac != 0.0)[0] + 1,
+        a2_vec=a2_vec,
+        b2_vec=b2_vec,
+        ratio_constraints=PASSAGE_RATIO_CONSTRAINTS,
+    )
+    return replace(setup, hyperparams=hyperparams)
