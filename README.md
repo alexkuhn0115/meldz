@@ -1,11 +1,11 @@
 # MELDz
 
-Bayesian Multiple Emission Line Detection and Redshift Estimation.
+Multiple Emission Line Detection and Redshift Inference.
 
-`meldz` is a Python package for Bayesian redshift estimation and multiple
-emission-line detection in JWST spectra. The current implementation focuses on
-the manuscript model: grid
-evaluation over redshift and line width with the line-intensity parameters
+`meldz` is a Bayesian method and Python package for simultaneous emission-line
+detection and redshift inference from JWST spectra. The current implementation
+focuses on the manuscript model: grid evaluation over redshift and line width
+with the line-intensity parameters
 marginalized analytically under a joint truncated-normal prior.
 
 The Python package name is `meldz` to avoid conflicts with existing Python
