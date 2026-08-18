@@ -95,6 +95,7 @@ class Hyperparams:
     ratio_constraints: tuple = ()
     line_width_transition: float | None = None
     blue_to_red_width_ratio: float = 1.0
+    smooth_line_width_fractional_change: float = 0.0
 
 
 def lab_to_shift(lab, z):
@@ -326,8 +327,23 @@ def normal_pdf(x, mean, sd):
 def _line_width_scales(means, hyperparams):
     ratio = float(hyperparams.blue_to_red_width_ratio)
     transition = hyperparams.line_width_transition
+    fractional_change = float(hyperparams.smooth_line_width_fractional_change)
     if ratio <= 0.0:
         raise ValueError("blue_to_red_width_ratio must be positive")
+    if not 0.0 <= fractional_change < 2.0:
+        raise ValueError(
+            "smooth_line_width_fractional_change must be in [0, 2)"
+        )
+    if fractional_change > 0.0:
+        if ratio != 1.0:
+            raise ValueError(
+                "smooth and piecewise line-width adjustments cannot be combined"
+            )
+        lower = float(np.min(hyperparams.lambdas))
+        upper = float(np.max(hyperparams.lambdas))
+        midpoint = 0.5 * (lower + upper)
+        observed_means = np.clip(np.asarray(means, dtype=float), lower, upper)
+        return 1.0 + fractional_change * (observed_means - midpoint) / (upper - lower)
     if transition is None:
         if ratio != 1.0:
             raise ValueError(
