@@ -10,6 +10,7 @@ At minimum, a fit needs:
 
 - observed wavelengths;
 - observed flux values on the same wavelength grid;
+- explicit observed wavelength intervals;
 - the JWST/manuscript hyperparameter configuration;
 - laboratory-frame emission-line definitions;
 - line-intensity prior parameters;
@@ -20,8 +21,9 @@ At minimum, a fit needs:
 For JWST spectra, `meldz.build_jwst_setup` constructs these pieces from a
 prepared spectrum table using the frozen revision defaults: the PASSAGE core
 line inventory, feature-level line-intensity priors, physical line-ratio
-constraints, detector gaps, background basis settings, and redshift/line-width
-grids.
+constraints, background basis settings, and redshift/line-width grids. The
+caller supplies the observed wavelength intervals so missing coverage is
+handled explicitly for any number of grisms or detector segments.
 
 ## Preparing Raw `.dat` Files
 
@@ -74,6 +76,9 @@ Fit one prepared spectrum and write summaries/plots:
 python3 examples/fit_jwst_spectrum.py \
   --prepared-csv outputs/prepared_example_spectra.csv \
   --object-id 00004 \
+  --observed-interval 1.03 1.28 \
+  --observed-interval 1.33 1.67 \
+  --observed-interval 1.78 2.25 \
   --grid full \
   --n-jobs auto \
   --output-dir outputs/example_fit
@@ -109,8 +114,25 @@ result = meldz.fit(
 )
 ```
 
-Here `y` is the flux vector and `setup` is returned by
-`meldz.build_jwst_setup(data)`.
+Here `y` is the flux vector and `setup` is returned by an explicit coverage
+specification:
+
+```python
+setup = meldz.build_jwst_setup(
+    data,
+    observed_intervals=[
+        (1.03, 1.28),
+        (1.33, 1.67),
+        (1.78, 2.25),
+    ],
+)
+```
+
+Intervals are expressed in the same wavelength units as `data`, must be
+ordered and non-overlapping, and must collectively contain every supplied
+wavelength. Each interval must contain observations. A single interval handles
+continuous coverage; any subset of disjoint intervals handles fewer grisms or
+other missing detector regions without changing `meldz.fit`.
 
 By default, MELDz estimates the alternative-model MLE for `sigma2` with
 `cov_case=1` and uses that plug-in value for both the null and alternative

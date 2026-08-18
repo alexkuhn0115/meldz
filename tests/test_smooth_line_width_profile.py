@@ -18,7 +18,10 @@ class SmoothLineWidthProfileTests(unittest.TestCase):
                 "err": np.ones_like(wavelengths),
             }
         )
-        self.hyperparams = build_jwst_setup(data).hyperparams
+        self.hyperparams = build_jwst_setup(
+            data,
+            observed_intervals=[(1.03, 2.25)],
+        ).hyperparams
 
     def test_ten_percent_rule_changes_smoothly_across_observed_range(self):
         hyperparams = replace(

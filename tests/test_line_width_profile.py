@@ -17,7 +17,11 @@ def dense_setup():
             "err": np.ones_like(wavelengths),
         }
     )
-    setup = build_jwst_setup(data, line_inventory="candidate_default")
+    setup = build_jwst_setup(
+        data,
+        observed_intervals=[(0.70, 1.60)],
+        line_inventory="candidate_default",
+    )
     hyperparams = replace(
         setup.hyperparams,
         eta_fac=np.zeros_like(setup.hyperparams.eta_fac),

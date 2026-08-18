@@ -20,9 +20,13 @@ class PassageInformedSetupTests(unittest.TestCase):
                 "err": [0.2, 0.2, 0.2],
             }
         )
+        self.observed_intervals = [(1.0, 1.2)]
 
     def test_default_setup_is_frozen_revision_specification(self):
-        setup = meldz.build_jwst_setup(self.data)
+        setup = meldz.build_jwst_setup(
+            self.data,
+            observed_intervals=self.observed_intervals,
+        )
         hp = setup.hyperparams
 
         self.assertEqual(
@@ -53,7 +57,10 @@ class PassageInformedSetupTests(unittest.TestCase):
         np.testing.assert_allclose(hp.a2_vec[[4, 5, 6]], [0.2, 0.596, 0.2])
 
     def test_passage_setup_has_transparent_component_hyperparameters(self):
-        hp = meldz.build_jwst_setup(self.data).hyperparams
+        hp = meldz.build_jwst_setup(
+            self.data,
+            observed_intervals=self.observed_intervals,
+        ).hyperparams
         idx = {(name, round(wave, 7)): i for i, (name, wave) in enumerate(zip(hp.lines, hp.lab))}
 
         o3_blue = idx[("OIII", round(0.4960295, 7))]
@@ -72,6 +79,7 @@ class PassageInformedSetupTests(unittest.TestCase):
     def test_passage_setup_calibrates_priors_by_total_feature(self):
         hp = meldz.build_jwst_setup(
             self.data,
+            observed_intervals=self.observed_intervals,
             line_inventory="candidate_default",
             weak_location=0.08,
             weak_scale=0.04,
@@ -132,7 +140,9 @@ class PassageInformedSetupTests(unittest.TestCase):
 
     def test_passage_setup_uses_variable_oii_and_sii_ratios(self):
         hp = meldz.build_jwst_setup(
-            self.data, line_inventory="candidate_default"
+            self.data,
+            observed_intervals=self.observed_intervals,
+            line_inventory="candidate_default",
         ).hyperparams
         np.testing.assert_allclose(hp.eta_fac[[0, 1, 8, 9]], 0.0)
         active_idx = np.arange(1, len(hp.lab) + 1)
@@ -150,7 +160,10 @@ class PassageInformedSetupTests(unittest.TestCase):
         self.assertEqual(np.linalg.matrix_rank(D), D.shape[0])
 
     def test_passage_setup_uses_passage_fixed_ratios(self):
-        hp = meldz.build_jwst_setup(self.data).hyperparams
+        hp = meldz.build_jwst_setup(
+            self.data,
+            observed_intervals=self.observed_intervals,
+        ).hyperparams
         idx = {
             (name, round(wave, 7)): i
             for i, (name, wave) in enumerate(zip(hp.lines, hp.lab))
@@ -165,6 +178,7 @@ class PassageInformedSetupTests(unittest.TestCase):
     def test_passage_setup_accepts_scale_consistent_strong_prior(self):
         hp = meldz.build_jwst_setup(
             self.data,
+            observed_intervals=self.observed_intervals,
             line_inventory="passage_core",
             strong_scale=0.1,
         ).hyperparams
@@ -181,6 +195,7 @@ class PassageInformedSetupTests(unittest.TestCase):
     def test_passage_setup_accepts_scale_consistent_diffuse_prior(self):
         hp = meldz.build_jwst_setup(
             self.data,
+            observed_intervals=self.observed_intervals,
             line_inventory="passage_core",
             weak_scale=0.1,
             strong_scale=1.0,
@@ -195,6 +210,7 @@ class PassageInformedSetupTests(unittest.TestCase):
     def test_passage_setup_accepts_custom_weak_location_and_scale(self):
         hp = meldz.build_jwst_setup(
             self.data,
+            observed_intervals=self.observed_intervals,
             line_inventory="passage_core",
             weak_location=0.04,
             weak_scale=0.02,
@@ -211,13 +227,19 @@ class PassageInformedSetupTests(unittest.TestCase):
 
     def test_passage_setup_supports_named_line_inventories(self):
         core = meldz.build_jwst_setup(
-            self.data, line_inventory="passage_core"
+            self.data,
+            observed_intervals=self.observed_intervals,
+            line_inventory="passage_core",
         ).hyperparams
         candidate = meldz.build_jwst_setup(
-            self.data, line_inventory="candidate_default"
+            self.data,
+            observed_intervals=self.observed_intervals,
+            line_inventory="candidate_default",
         ).hyperparams
         expanded = meldz.build_jwst_setup(
-            self.data, line_inventory="expanded_weak"
+            self.data,
+            observed_intervals=self.observed_intervals,
+            line_inventory="expanded_weak",
         ).hyperparams
 
         self.assertEqual(
@@ -246,6 +268,7 @@ class PassageInformedSetupTests(unittest.TestCase):
         )
         setup = meldz.build_jwst_setup(
             data,
+            observed_intervals=[(1.03, 1.28), (1.33, 1.67), (1.78, 2.25)],
             line_inventory="passage_core",
             weak_location=0.08,
             weak_scale=0.04,

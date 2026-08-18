@@ -51,6 +51,18 @@ def parse_args():
         help="Five-digit object ID to fit, e.g. 00004.",
     )
     parser.add_argument(
+        "--observed-interval",
+        type=float,
+        nargs=2,
+        action="append",
+        required=True,
+        metavar=("LOWER", "UPPER"),
+        help=(
+            "Observed wavelength interval in microns. Repeat for each disjoint "
+            "interval."
+        ),
+    )
+    parser.add_argument(
         "--grid",
         choices=("full", "smoke"),
         default="full",
@@ -152,7 +164,10 @@ def main():
     )
 
     data = meldz.load_prepared_spectrum(args.prepared_csv, args.object_id)
-    setup = meldz.build_jwst_setup(data)
+    setup = meldz.build_jwst_setup(
+        data,
+        observed_intervals=args.observed_interval,
+    )
     zeta_grid = setup.zeta_grid
     if args.grid == "smoke":
         print("Using --grid smoke: quick syntax check only, not a scientific fit.")

@@ -174,6 +174,34 @@ def _error_column(data):
     raise ValueError("JWST spectrum data must contain an 'err' or 'error' column")
 
 
+def _coverage_from_observed_intervals(lambdas, observed_intervals):
+    intervals = np.asarray(observed_intervals, dtype=float)
+    if intervals.ndim != 2 or intervals.shape[1] != 2 or intervals.shape[0] == 0:
+        raise ValueError("observed_intervals must be a nonempty sequence of (lower, upper) pairs")
+    if not np.all(np.isfinite(intervals)):
+        raise ValueError("observed_intervals must contain only finite values")
+    if np.any(intervals[:, 0] >= intervals[:, 1]):
+        raise ValueError("each observed interval must have lower < upper")
+    if np.any(intervals[1:, 0] < intervals[:-1, 1]):
+        raise ValueError("observed_intervals must be ordered and non-overlapping")
+
+    covered = np.zeros(len(lambdas), dtype=bool)
+    for lower, upper in intervals:
+        interval_mask = (lower <= lambdas) & (lambdas <= upper)
+        if not np.any(interval_mask):
+            raise ValueError(
+                f"observed interval ({lower}, {upper}) contains no spectrum wavelengths"
+            )
+        covered |= interval_mask
+    if not np.all(covered):
+        raise ValueError("spectrum wavelengths fall outside observed_intervals")
+
+    missing_intervals = np.column_stack(
+        [intervals[:-1, 1], intervals[1:, 0]]
+    )
+    return float(intervals[0, 0]), float(intervals[-1, 1]), missing_intervals
+
+
 def build_legacy_jwst_setup(
     data,
     *,
@@ -242,6 +270,7 @@ def build_legacy_jwst_setup(
 def _build_configurable_jwst_setup(
     data,
     *,
+    observed_intervals,
     line_inventory="passage_core",
     weak_location=PASSAGE_WEAK_LOCATION,
     weak_scale=PASSAGE_WEAK_SCALE,
@@ -267,6 +296,10 @@ def _build_configurable_jwst_setup(
         raise ValueError("weak_scale and strong_scale must be positive")
 
     hp = setup.hyperparams
+    lower, upper, missing_intervals = _coverage_from_observed_intervals(
+        hp.lambdas,
+        observed_intervals,
+    )
     line_table = pd.concat(
         [JWST_LINE_TABLE[["lab_wavelength", "line_name"]], PASSAGE_ADDITIONAL_LINES],
         ignore_index=True,
@@ -347,6 +380,9 @@ def _build_configurable_jwst_setup(
         ratio_constraints=PASSAGE_RATIO_CONSTRAINTS,
         zmin=0.0,
         zmax=REVISION_ZETA_MAX,
+        lower=lower,
+        upper=upper,
+        missing_intervals=missing_intervals,
     )
     return replace(setup, hyperparams=hyperparams)
 
@@ -354,6 +390,7 @@ def _build_configurable_jwst_setup(
 def build_jwst_setup(
     data,
     *,
+    observed_intervals,
     line_inventory="passage_core",
     weak_location=PASSAGE_WEAK_LOCATION,
     weak_scale=PASSAGE_WEAK_SCALE,
@@ -363,9 +400,15 @@ def build_jwst_setup(
     delta_grid=None,
     zeta_resolution=JWST_ZETA_RESOLUTION,
 ):
-    """Build the frozen revision-default JWST model setup."""
+    """Build the frozen revision-default JWST model setup.
+
+    ``observed_intervals`` is a required sequence of ordered, non-overlapping
+    ``(lower, upper)`` wavelength pairs. It defines observable line coverage
+    explicitly; gaps between intervals are excluded from the active line set.
+    """
     return _build_configurable_jwst_setup(
         data,
+        observed_intervals=observed_intervals,
         line_inventory=line_inventory,
         weak_location=weak_location,
         weak_scale=weak_scale,

@@ -82,6 +82,9 @@ Fit one prepared spectrum and write summaries/plots:
 python3 examples/fit_jwst_spectrum.py \
   --prepared-csv outputs/prepared_example_spectra.csv \
   --object-id 00004 \
+  --observed-interval 1.03 1.28 \
+  --observed-interval 1.33 1.67 \
+  --observed-interval 1.78 2.25 \
   --grid full \
   --n-jobs auto \
   --output-dir outputs/example_fit
@@ -140,7 +143,14 @@ data = meldz.load_prepared_spectrum(
     "/path/to/private/meldz_outputs/my_prepared_spectra.csv",
     "00004",
 )
-setup = meldz.build_jwst_setup(data)
+setup = meldz.build_jwst_setup(
+    data,
+    observed_intervals=[
+        (1.03, 1.28),
+        (1.33, 1.67),
+        (1.78, 2.25),
+    ],
+)
 result = meldz.fit(
     data["flux"].to_numpy(float),
     setup.hyperparams,
@@ -152,6 +162,12 @@ result = meldz.fit(
 `build_jwst_setup` uses the frozen revision defaults. The originally submitted
 manuscript configuration remains available as `build_legacy_jwst_setup` for
 reproducibility and sensitivity comparisons.
+
+Observed wavelength intervals are required explicitly. This makes omitted
+grisms or detector regions part of the auditable model setup rather than a
+filename-dependent or silently inferred assumption. Supply one interval for
+continuous coverage or multiple ordered, non-overlapping intervals for
+disjoint coverage.
 
 ## Python API
 

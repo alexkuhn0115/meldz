@@ -16,6 +16,69 @@ from meldz.model import load_hyperparams_from_fixture, make_background_basis
 
 
 class JWSTSetupTests(unittest.TestCase):
+    def test_jwst_setup_requires_explicit_observed_intervals(self):
+        data = pd.DataFrame(
+            {
+                "wavelength": [1.0, 1.1],
+                "flux": [0.0, 1.0],
+                "err": [0.2, 0.3],
+            }
+        )
+
+        with self.assertRaisesRegex(TypeError, "observed_intervals"):
+            meldz.build_jwst_setup(data)
+
+    def test_jwst_setup_derives_missing_coverage_from_observed_intervals(self):
+        data = pd.DataFrame(
+            {
+                "wavelength": [1.0, 1.1, 1.8, 1.9],
+                "flux": [0.0, 1.0, 0.5, 0.0],
+                "err": [0.2, 0.3, 0.2, 0.3],
+            }
+        )
+
+        setup = meldz.build_jwst_setup(
+            data,
+            observed_intervals=[(0.95, 1.2), (1.7, 2.0)],
+        )
+
+        self.assertEqual(setup.hyperparams.lower, 0.95)
+        self.assertEqual(setup.hyperparams.upper, 2.0)
+        np.testing.assert_allclose(
+            setup.hyperparams.missing_intervals,
+            [[1.2, 1.7]],
+        )
+
+    def test_jwst_setup_rejects_coverage_inconsistent_with_data(self):
+        data = pd.DataFrame(
+            {
+                "wavelength": [1.0, 1.1, 1.8, 1.9],
+                "flux": [0.0, 1.0, 0.5, 0.0],
+                "err": [0.2, 0.3, 0.2, 0.3],
+            }
+        )
+
+        with self.assertRaisesRegex(ValueError, "outside observed_intervals"):
+            meldz.build_jwst_setup(
+                data,
+                observed_intervals=[(0.95, 1.2)],
+            )
+
+    def test_jwst_setup_rejects_an_interval_without_observations(self):
+        data = pd.DataFrame(
+            {
+                "wavelength": [1.0, 1.1],
+                "flux": [0.0, 1.0],
+                "err": [0.2, 0.3],
+            }
+        )
+
+        with self.assertRaisesRegex(ValueError, "contains no spectrum wavelengths"):
+            meldz.build_jwst_setup(
+                data,
+                observed_intervals=[(0.95, 1.2), (1.7, 2.0)],
+            )
+
     def test_fit_jwst_spectrum_example_has_help(self):
         completed = subprocess.run(
             [
@@ -31,6 +94,7 @@ class JWSTSetupTests(unittest.TestCase):
         self.assertIn("prepared JWST spectrum", completed.stdout)
         self.assertIn("--prepared-csv", completed.stdout)
         self.assertIn("--object-id", completed.stdout)
+        self.assertIn("--observed-interval", completed.stdout)
 
     def test_fit_jwst_spectrum_example_writes_posterior_odds_outputs(self):
         script = (ROOT / "examples" / "fit_jwst_spectrum.py").read_text()
@@ -113,7 +177,10 @@ class JWSTSetupTests(unittest.TestCase):
             }
         )
 
-        setup = meldz.build_jwst_setup(data)
+        setup = meldz.build_jwst_setup(
+            data,
+            observed_intervals=[(1.0, 1.1)],
+        )
 
         np.testing.assert_allclose(setup.hyperparams.err, [0.2, 0.3])
 
@@ -129,17 +196,26 @@ class JWSTSetupTests(unittest.TestCase):
         bad_flux = base.copy()
         bad_flux.loc[0, "flux"] = np.nan
         with self.assertRaisesRegex(ValueError, "flux values must be finite"):
-            meldz.build_jwst_setup(bad_flux)
+            meldz.build_jwst_setup(
+                bad_flux,
+                observed_intervals=[(1.0, 1.1)],
+            )
 
         bad_error = base.copy()
         bad_error.loc[0, "err"] = np.nan
         with self.assertRaisesRegex(ValueError, "error values must be finite"):
-            meldz.build_jwst_setup(bad_error)
+            meldz.build_jwst_setup(
+                bad_error,
+                observed_intervals=[(1.0, 1.1)],
+            )
 
         zero_error = base.copy()
         zero_error.loc[0, "err"] = 0.0
         with self.assertRaisesRegex(ValueError, "error values must be positive"):
-            meldz.build_jwst_setup(zero_error)
+            meldz.build_jwst_setup(
+                zero_error,
+                observed_intervals=[(1.0, 1.1)],
+            )
 
     def test_load_prepared_spectrum_preserves_zero_padded_object_ids(self):
         prepared = meldz.prepare_jwst_dat_batch(
