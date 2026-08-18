@@ -48,12 +48,16 @@ python3 -m pip install -e .
 The default environment is Python-only. R is not required to run the standard
 MELDz workflow.
 
-For an existing Python environment with NumPy, SciPy, pandas, patsy, and
-`truncnorm` available, install the package directly:
+For an existing Python environment, installing the package directly also
+installs Astropy for FITS support together with the numerical and tabular
+dependencies:
 
 ```bash
 python3 -m pip install -e .
 ```
+
+Astropy provides MELDz's standard FITS interface. The legacy manuscript `.dat`
+adapter remains available for reproduction of the submitted analysis.
 
 Optional R/rpy2 support for the `rpy2-tmvtnorm` eta-moment backend is kept in a
 separate developer-validation environment:

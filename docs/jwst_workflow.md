@@ -4,6 +4,11 @@ MELDz currently targets the JWST emission-line detection workflow used in the
 manuscript examples. The default modeling assumptions are intended for spectra
 preprocessed in the same style.
 
+Astropy is a core MELDz dependency and provides the standard FITS interface for
+current JWST products. The legacy `.dat` path documented below remains
+available for reproduction while the collaborator-provided `spec1D.fits`
+schema is incorporated into the public preparation workflow.
+
 ## Inputs
 
 At minimum, a fit needs:
