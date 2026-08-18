@@ -15,7 +15,6 @@ packages named `meld` while keeping the project name MELDz.
 
 - `docs/jwst_workflow.md`: current JWST-oriented fitting workflow.
 - `docs/validation.md`: developer checks against the original R implementation.
-- `docs/experiments.md`: sampler-comparison and model-extension scripts.
 - `examples/jwst_single_spectrum_walkthrough.ipynb`: rendered single-spectrum
   GitHub walkthrough from raw JWST `.dat` input to fit summaries and plots.
 
@@ -28,8 +27,7 @@ The original R implementation for the manuscript is available at
 [alexkuhn0115/Bayesian-emission-line-detection-public](https://github.com/alexkuhn0115/Bayesian-emission-line-detection-public).
 
 This Python package ports the core manuscript workflow from R and adds a
-Python-oriented interface for fitting, plotting, and future sampler
-comparisons.
+Python-oriented interface for fitting and plotting.
 
 ## Data Acknowledgement Placeholder
 
@@ -235,13 +233,6 @@ R-transition fixtures, parity tests, and reproduction scripts live under
 `validation/r_parity/`. They are useful for development and auditing the Python
 port, but ordinary users should not need them. For details, see
 `docs/validation.md`.
-
-## Experiments
-
-Exploratory sampler comparisons and model extensions live under `experiments/`.
-Those scripts are useful for methodological comparisons with dynesty, SMC, and
-future Julia/Pigeons work, but they are not part of the stable public API. See
-`docs/experiments.md`.
 
 ## Scope
 

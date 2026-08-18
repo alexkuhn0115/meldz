@@ -31,7 +31,6 @@ dependencies = [
 [project.optional-dependencies]
 plots = ["matplotlib"]
 parallel = ["joblib"]
-experiments = ["dynesty", "joblib", "matplotlib"]
 r = ["rpy2==3.5.17"]
 dev = ["joblib", "matplotlib"]
 
