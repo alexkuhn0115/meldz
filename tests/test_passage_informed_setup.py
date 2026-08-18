@@ -21,13 +21,39 @@ class PassageInformedSetupTests(unittest.TestCase):
             }
         )
 
-    def test_submitted_setup_is_unchanged(self):
-        hp = meldz.build_jwst_setup(self.data).hyperparams
+    def test_default_setup_is_frozen_revision_specification(self):
+        setup = meldz.build_jwst_setup(self.data)
+        hp = setup.hyperparams
+
+        self.assertEqual(
+            set(hp.lines),
+            {"OII", "Hbeta", "OIII", "Halpha", "[SIII]", "PaBeta", "PaAlpha"},
+        )
+        self.assertEqual(setup.zeta_grid[0], 0.001)
+        self.assertEqual(setup.zeta_grid[-1], 5.029)
+        self.assertEqual(len(setup.zeta_grid), 5029)
+        self.assertEqual(hp.zmin, 0.0)
+        self.assertEqual(hp.zmax, 5.03)
+        np.testing.assert_allclose(setup.delta_grid, [1.0, 1.5, 2.0, 2.5, 3.0])
+
+        idx = {
+            (name, round(wave, 7)): i
+            for i, (name, wave) in enumerate(zip(hp.lines, hp.lab))
+        }
+        halpha = idx[("Halpha", round(0.6564610, 7))]
+        hbeta = idx[("Hbeta", round(0.4862683, 7))]
+        self.assertAlmostEqual(hp.a2_vec[halpha], 0.2)
+        self.assertAlmostEqual(hp.b2_vec[halpha], 0.1)
+        self.assertAlmostEqual(hp.a2_vec[hbeta], 0.08)
+        self.assertAlmostEqual(hp.b2_vec[hbeta], 0.04)
+
+    def test_legacy_setup_reproduces_pre_revision_specification(self):
+        hp = meldz.build_legacy_jwst_setup(self.data).hyperparams
         np.testing.assert_allclose(hp.eta_fac[[1, 5, 9, 11]], [1.0, 2.98, 1.355, 2.5])
         np.testing.assert_allclose(hp.a2_vec[[4, 5, 6]], [0.2, 0.596, 0.2])
 
     def test_passage_setup_has_transparent_component_hyperparameters(self):
-        hp = meldz.build_passage_informed_jwst_setup(self.data).hyperparams
+        hp = meldz.build_jwst_setup(self.data).hyperparams
         idx = {(name, round(wave, 7)): i for i, (name, wave) in enumerate(zip(hp.lines, hp.lab))}
 
         o3_blue = idx[("OIII", round(0.4960295, 7))]
@@ -38,12 +64,13 @@ class PassageInformedSetupTests(unittest.TestCase):
         self.assertAlmostEqual(hp.a2_vec[o3_blue], 0.25 * hp.a2_vec[halpha])
         self.assertAlmostEqual(hp.b2_vec[o3_blue], 0.25 * hp.b2_vec[halpha])
 
-        weak_unscaled = [2, 3, 7, 12, 13]
-        np.testing.assert_allclose(hp.a2_vec[weak_unscaled], 0.02)
-        np.testing.assert_allclose(hp.b2_vec[weak_unscaled], 0.01)
+        for name in ("Hbeta", "PaBeta", "PaAlpha"):
+            line_index = hp.lines.index(name)
+            self.assertAlmostEqual(hp.a2_vec[line_index], 0.08)
+            self.assertAlmostEqual(hp.b2_vec[line_index], 0.04)
 
     def test_passage_setup_calibrates_priors_by_total_feature(self):
-        hp = meldz.build_passage_informed_jwst_setup(
+        hp = meldz.build_jwst_setup(
             self.data,
             line_inventory="candidate_default",
             weak_location=0.08,
@@ -104,7 +131,9 @@ class PassageInformedSetupTests(unittest.TestCase):
         self.assertAlmostEqual(np.sum(hp.b2_vec[[s3_blue, s3_red]]), 0.04)
 
     def test_passage_setup_uses_variable_oii_and_sii_ratios(self):
-        hp = meldz.build_passage_informed_jwst_setup(self.data).hyperparams
+        hp = meldz.build_jwst_setup(
+            self.data, line_inventory="candidate_default"
+        ).hyperparams
         np.testing.assert_allclose(hp.eta_fac[[0, 1, 8, 9]], 0.0)
         active_idx = np.arange(1, len(hp.lab) + 1)
         D, _ = get_constraints(active_idx, hp)
@@ -121,12 +150,20 @@ class PassageInformedSetupTests(unittest.TestCase):
         self.assertEqual(np.linalg.matrix_rank(D), D.shape[0])
 
     def test_passage_setup_uses_passage_fixed_ratios(self):
-        hp = meldz.build_passage_informed_jwst_setup(self.data).hyperparams
-        self.assertAlmostEqual(hp.eta_fac[5], 3.0)
-        self.assertAlmostEqual(hp.eta_fac[11], 2.48)
+        hp = meldz.build_jwst_setup(self.data).hyperparams
+        idx = {
+            (name, round(wave, 7)): i
+            for i, (name, wave) in enumerate(zip(hp.lines, hp.lab))
+        }
+        self.assertAlmostEqual(
+            hp.eta_fac[idx[("OIII", round(0.5008240, 7))]], 3.0
+        )
+        self.assertAlmostEqual(
+            hp.eta_fac[idx[("[SIII]", round(0.9533200, 7))]], 2.48
+        )
 
     def test_passage_setup_accepts_scale_consistent_strong_prior(self):
-        hp = meldz.build_passage_informed_jwst_setup(
+        hp = meldz.build_jwst_setup(
             self.data,
             line_inventory="passage_core",
             strong_scale=0.1,
@@ -142,7 +179,7 @@ class PassageInformedSetupTests(unittest.TestCase):
         self.assertAlmostEqual(hp.a2_vec[halpha], 0.2)
 
     def test_passage_setup_accepts_scale_consistent_diffuse_prior(self):
-        hp = meldz.build_passage_informed_jwst_setup(
+        hp = meldz.build_jwst_setup(
             self.data,
             line_inventory="passage_core",
             weak_scale=0.1,
@@ -156,7 +193,7 @@ class PassageInformedSetupTests(unittest.TestCase):
         self.assertAlmostEqual(hp.b2_vec[halpha], 1.0)
 
     def test_passage_setup_accepts_custom_weak_location_and_scale(self):
-        hp = meldz.build_passage_informed_jwst_setup(
+        hp = meldz.build_jwst_setup(
             self.data,
             line_inventory="passage_core",
             weak_location=0.04,
@@ -173,13 +210,13 @@ class PassageInformedSetupTests(unittest.TestCase):
         self.assertAlmostEqual(hp.b2_vec[halpha], 0.1)
 
     def test_passage_setup_supports_named_line_inventories(self):
-        core = meldz.build_passage_informed_jwst_setup(
+        core = meldz.build_jwst_setup(
             self.data, line_inventory="passage_core"
         ).hyperparams
-        candidate = meldz.build_passage_informed_jwst_setup(
+        candidate = meldz.build_jwst_setup(
             self.data, line_inventory="candidate_default"
         ).hyperparams
-        expanded = meldz.build_passage_informed_jwst_setup(
+        expanded = meldz.build_jwst_setup(
             self.data, line_inventory="expanded_weak"
         ).hyperparams
 
@@ -196,8 +233,8 @@ class PassageInformedSetupTests(unittest.TestCase):
 
         for name in ("NeIII", "Hdelta", "PaGamma"):
             index = expanded.lines.index(name)
-            self.assertAlmostEqual(expanded.a2_vec[index], 0.02)
-            self.assertAlmostEqual(expanded.b2_vec[index], 0.01)
+            self.assertAlmostEqual(expanded.a2_vec[index], 0.08)
+            self.assertAlmostEqual(expanded.b2_vec[index], 0.04)
             self.assertEqual(expanded.eta_fac[index], 0.0)
 
     def test_feature_level_setup_has_finite_one_point_marginal_likelihood(self):
@@ -207,7 +244,7 @@ class PassageInformedSetupTests(unittest.TestCase):
             / "raw_jwst_dat"
             / "Par028_00004.specG115pG150pG200_1D.dat"
         )
-        setup = meldz.build_passage_informed_jwst_setup(
+        setup = meldz.build_jwst_setup(
             data,
             line_inventory="passage_core",
             weak_location=0.08,

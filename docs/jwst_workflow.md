@@ -17,10 +17,11 @@ At minimum, a fit needs:
 - a redshift grid;
 - a line-width grid.
 
-For manuscript-style JWST spectra, `meldz.build_jwst_setup` constructs these
-pieces from a prepared spectrum table using the default line list, prior
-hyperparameters, detector gaps, background basis settings, and redshift/line
-width grids.
+For JWST spectra, `meldz.build_jwst_setup` constructs these pieces from a
+prepared spectrum table using the frozen revision defaults: the PASSAGE core
+line inventory, feature-level line-intensity priors, physical line-ratio
+constraints, detector gaps, background basis settings, and redshift/line-width
+grids.
 
 ## Preparing Raw `.dat` Files
 
@@ -80,9 +81,13 @@ python3 examples/fit_jwst_spectrum.py \
 
 ## Defaults
 
-The manuscript JWST hyperparameters are the reference default setup. They are
-exposed through `meldz.build_jwst_setup`, which is the standard route for JWST
-spectra using the same preprocessing assumptions.
+The revision JWST specification is exposed through `meldz.build_jwst_setup`.
+It uses the PASSAGE core line inventory; strong and weak feature-level
+truncated-normal hyperparameters `(0.2, 0.1)` and `(0.08, 0.04)`; a uniform
+redshift grid from `0.001` through `5.029`; and line-width values
+`[1, 1.5, 2, 2.5, 3]`. The originally submitted manuscript specification
+remains available explicitly as `meldz.build_legacy_jwst_setup` for parity
+checks and sensitivity analyses.
 
 The defaults should not yet be read as instrument-general. Other instruments,
 or substantially different JWST preprocessing choices, may require different

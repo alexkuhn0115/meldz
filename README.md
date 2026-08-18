@@ -151,6 +151,10 @@ result = meldz.fit(
 )
 ```
 
+`build_jwst_setup` uses the frozen revision defaults. The originally submitted
+manuscript configuration remains available as `build_legacy_jwst_setup` for
+reproducibility and sensitivity comparisons.
+
 ## Python API
 
 The canonical Python entry point is:

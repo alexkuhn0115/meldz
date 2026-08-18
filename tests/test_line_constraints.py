@@ -17,7 +17,7 @@ class LineConstraintTests(unittest.TestCase):
                 "err": [0.2, 0.2, 0.2],
             }
         )
-        self.hyperparams = meldz.build_jwst_setup(data).hyperparams
+        self.hyperparams = meldz.build_legacy_jwst_setup(data).hyperparams
 
     def _subset(self, indices):
         hp = self.hyperparams

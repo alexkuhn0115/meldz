@@ -94,10 +94,10 @@ JWST_LINE_PRIORS = pd.DataFrame(
     }
 )
 
-PASSAGE_WEAK_LOCATION = 0.02
-PASSAGE_WEAK_SCALE = 0.01
+PASSAGE_WEAK_LOCATION = 0.08
+PASSAGE_WEAK_SCALE = 0.04
 PASSAGE_STRONG_LOCATION = 0.2
-PASSAGE_STRONG_SCALE = 1.0
+PASSAGE_STRONG_SCALE = 0.1
 PASSAGE_OII_REFERENCE_RATIO = 1.0
 PASSAGE_SII_REFERENCE_RATIO = 1.355
 PASSAGE_OIII_EXACT_RATIO = 3.0
@@ -152,6 +152,10 @@ JWST_MISSING_INTERVALS = np.array(
 JWST_DELTA_GRID = np.array([1.0, 1.5, 2.0, 2.5, 3.0])
 JWST_ZETA_RESOLUTION = 0.001
 JWST_ZETA_GRID = np.round(np.arange(0.001, 4.0, JWST_ZETA_RESOLUTION), 3)
+REVISION_ZETA_MAX = 5.03
+REVISION_ZETA_GRID = np.round(
+    np.arange(0.001, REVISION_ZETA_MAX, JWST_ZETA_RESOLUTION), 3
+)
 
 
 @dataclass(frozen=True)
@@ -170,14 +174,14 @@ def _error_column(data):
     raise ValueError("JWST spectrum data must contain an 'err' or 'error' column")
 
 
-def build_jwst_setup(
+def build_legacy_jwst_setup(
     data,
     *,
     zeta_grid=None,
     delta_grid=None,
     zeta_resolution=JWST_ZETA_RESOLUTION,
 ):
-    """Build the manuscript JWST model setup for one prepared spectrum table."""
+    """Build the model setup used for the originally submitted manuscript."""
     data = pd.DataFrame(data)
     required = {"wavelength", "flux"}
     missing = required.difference(data.columns)
@@ -235,10 +239,10 @@ def build_jwst_setup(
     )
 
 
-def build_passage_informed_jwst_setup(
+def _build_configurable_jwst_setup(
     data,
     *,
-    line_inventory="candidate_default",
+    line_inventory="passage_core",
     weak_location=PASSAGE_WEAK_LOCATION,
     weak_scale=PASSAGE_WEAK_SCALE,
     strong_location=PASSAGE_STRONG_LOCATION,
@@ -248,9 +252,9 @@ def build_passage_informed_jwst_setup(
     zeta_resolution=JWST_ZETA_RESOLUTION,
 ):
     """Build the PASSAGE-informed prior-sensitivity specification."""
-    setup = build_jwst_setup(
+    setup = build_legacy_jwst_setup(
         data,
-        zeta_grid=zeta_grid,
+        zeta_grid=REVISION_ZETA_GRID if zeta_grid is None else zeta_grid,
         delta_grid=delta_grid,
         zeta_resolution=zeta_resolution,
     )
@@ -341,5 +345,33 @@ def build_passage_informed_jwst_setup(
         a2_vec=a2_vec,
         b2_vec=b2_vec,
         ratio_constraints=PASSAGE_RATIO_CONSTRAINTS,
+        zmin=0.0,
+        zmax=REVISION_ZETA_MAX,
     )
     return replace(setup, hyperparams=hyperparams)
+
+
+def build_jwst_setup(
+    data,
+    *,
+    line_inventory="passage_core",
+    weak_location=PASSAGE_WEAK_LOCATION,
+    weak_scale=PASSAGE_WEAK_SCALE,
+    strong_location=PASSAGE_STRONG_LOCATION,
+    strong_scale=PASSAGE_STRONG_SCALE,
+    zeta_grid=None,
+    delta_grid=None,
+    zeta_resolution=JWST_ZETA_RESOLUTION,
+):
+    """Build the frozen revision-default JWST model setup."""
+    return _build_configurable_jwst_setup(
+        data,
+        line_inventory=line_inventory,
+        weak_location=weak_location,
+        weak_scale=weak_scale,
+        strong_location=strong_location,
+        strong_scale=strong_scale,
+        zeta_grid=zeta_grid,
+        delta_grid=delta_grid,
+        zeta_resolution=zeta_resolution,
+    )

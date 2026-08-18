@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 
 from meldz.model import compute_phi_matrix
-from meldz.presets import build_passage_informed_jwst_setup
+from meldz.presets import build_jwst_setup
 
 
 def dense_setup():
@@ -17,7 +17,7 @@ def dense_setup():
             "err": np.ones_like(wavelengths),
         }
     )
-    setup = build_passage_informed_jwst_setup(data, line_inventory="candidate_default")
+    setup = build_jwst_setup(data, line_inventory="candidate_default")
     hyperparams = replace(
         setup.hyperparams,
         eta_fac=np.zeros_like(setup.hyperparams.eta_fac),

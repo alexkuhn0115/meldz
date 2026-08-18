@@ -66,7 +66,7 @@ class JWSTSetupTests(unittest.TestCase):
         ]:
             with self.subTest(object_id=object_id):
                 data = raw.loc[raw["object_id"] == object_id].reset_index(drop=True)
-                setup = meldz.build_jwst_setup(data)
+                setup = meldz.build_legacy_jwst_setup(data)
                 expected, expected_basis = load_hyperparams_from_fixture(
                     ROOT / "validation" / "r_parity" / "fixtures" / spec_name
                 )
