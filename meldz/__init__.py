@@ -25,9 +25,13 @@ from meldz.model import (
     truncated_mvn_mean,
 )
 from meldz.io import (
+    PASSAGE_PAR028_FILTER_INTERVALS_UM,
     load_prepared_spectrum,
     object_id_from_jwst_dat,
+    observed_intervals_from_filters,
+    prepare_grizli_spec1d_batch,
     prepare_jwst_dat_batch,
+    read_grizli_spec1d,
     read_jwst_dat,
     read_redshift_table,
 )
@@ -53,6 +57,7 @@ fit = fit_linedet_grid
 __all__ = [
     "Hyperparams",
     "JWSTSetup",
+    "PASSAGE_PAR028_FILTER_INTERVALS_UM",
     "R_MVN_CDF_OPTIONS",
     "STRICT_MVN_CDF_OPTIONS",
     "THREE_SIGMA_CRED_MASS",
@@ -72,6 +77,7 @@ __all__ = [
     "load_prepared_spectrum",
     "make_alt_context",
     "object_id_from_jwst_dat",
+    "observed_intervals_from_filters",
     "plot_eta_activation",
     "plot_fitted_spectrum",
     "plot_mode_corners",
@@ -84,8 +90,10 @@ __all__ = [
     "posterior_odds_sensitivity",
     "posterior_odds_summary",
     "posterior_predictive_summary",
+    "prepare_grizli_spec1d_batch",
     "prepare_jwst_dat_batch",
     "read_jwst_dat",
+    "read_grizli_spec1d",
     "read_redshift_table",
     "sample_posterior_parameters",
     "sample_posterior_predictive",

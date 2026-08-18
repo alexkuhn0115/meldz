@@ -15,8 +15,8 @@ packages named `meld` while keeping the project name MELDz.
 
 - `docs/jwst_workflow.md`: current JWST-oriented fitting workflow.
 - `docs/validation.md`: developer checks against the original R implementation.
-- `examples/jwst_single_spectrum_walkthrough.ipynb`: rendered single-spectrum
-  GitHub walkthrough from raw JWST `.dat` input to fit summaries and plots.
+- `examples/jwst_single_spectrum_walkthrough.ipynb`: rendered legacy
+  single-spectrum walkthrough from raw `.dat` input to fit summaries and plots.
 
 ## Citation And Related Work
 
@@ -67,7 +67,35 @@ conda env update -f environment-validation-r.yml
 python3 -m pip install -e ".[r]"
 ```
 
-## Quickstart: Raw JWST `.dat` To Fit
+## Quickstart: Grizli JWST FITS To Fit
+
+Prepare private PASSAGE Par028 `spec1D.fits` files as one long CSV:
+
+```bash
+python3 scripts/prepare_jwst_fits.py \
+  --data-dir /path/to/private/Par028_spec1D \
+  --output /path/to/private/meldz_outputs/par028_spectra.csv
+```
+
+This reads the combined unversioned filter HDUs, applies the documented Par028
+wavelength windows and validity checks, and uses `flux - contam` as the primary
+response while retaining the raw columns for audit and sensitivity checks. It
+does not use CWT or expert labels. See `docs/jwst_workflow.md` for the precise
+convention and for handling missing filters.
+
+```python
+import meldz
+
+data = meldz.load_prepared_spectrum(
+    "/path/to/private/meldz_outputs/par028_spectra.csv", "00004"
+)
+setup = meldz.build_jwst_setup(
+    data,
+    observed_intervals=meldz.observed_intervals_from_filters(data),
+)
+```
+
+## Legacy Manuscript `.dat` Example
 
 The repository includes three raw `.dat` example spectra under
 `examples/raw_jwst_dat/`. To run the same preprocessing path a user would use
@@ -86,9 +114,9 @@ Fit one prepared spectrum and write summaries/plots:
 python3 examples/fit_jwst_spectrum.py \
   --prepared-csv outputs/prepared_example_spectra.csv \
   --object-id 00004 \
-  --observed-interval 1.03 1.28 \
-  --observed-interval 1.33 1.67 \
-  --observed-interval 1.78 2.25 \
+  --observed-interval 1.010 1.283 \
+  --observed-interval 1.330 1.670 \
+  --observed-interval 1.751 2.240 \
   --grid full \
   --n-jobs auto \
   --output-dir outputs/example_fit
@@ -150,9 +178,9 @@ data = meldz.load_prepared_spectrum(
 setup = meldz.build_jwst_setup(
     data,
     observed_intervals=[
-        (1.03, 1.28),
-        (1.33, 1.67),
-        (1.78, 2.25),
+        (1.010, 1.283),
+        (1.330, 1.670),
+        (1.751, 2.240),
     ],
 )
 result = meldz.fit(

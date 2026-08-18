@@ -5,9 +5,9 @@ manuscript examples. The default modeling assumptions are intended for spectra
 preprocessed in the same style.
 
 Astropy is a core MELDz dependency and provides the standard FITS interface for
-current JWST products. The legacy `.dat` path documented below remains
-available for reproduction while the collaborator-provided `spec1D.fits`
-schema is incorporated into the public preparation workflow.
+current JWST products. Grizli `spec1D.fits` files are the standard input for the
+PASSAGE Par028 workflow. The legacy `.dat` adapter remains available only for
+reproducing the submitted analysis.
 
 ## Inputs
 
@@ -30,7 +30,48 @@ constraints, background basis settings, and redshift/line-width grids. The
 caller supplies the observed wavelength intervals so missing coverage is
 handled explicitly for any number of grisms or detector segments.
 
-## Preparing Raw `.dat` Files
+## Preparing Grizli `spec1D.fits` Files
+
+Prepare all Par028 spectra in a private directory as one auditable long CSV:
+
+```bash
+python3 scripts/prepare_jwst_fits.py \
+  --data-dir /path/to/private/Par028_spec1D \
+  --output /path/to/private/meldz_outputs/par028_spectra.csv
+```
+
+For each available filter, MELDz reads the single unversioned combined HDU.
+HDU versions associated with individual orientations remain available for
+diagnostics but are not duplicated in the primary spectrum. Rows must have
+finite `wave`, `flux`, `contam`, and `ferr`, with `ferr > 0` and `npix > 0`.
+Wavelengths are converted from Angstroms to microns and restricted to
+`meldz.PASSAGE_PAR028_FILTER_INTERVALS_UM`:
+
+```python
+{"F115W": (1.010, 1.283), "F150W": (1.330, 1.670), "F200W": (1.751, 2.240)}
+```
+
+The primary response is `flux - contam`; `ferr` is not altered. The output also
+retains `raw_flux`, `contam`, `filter`, and `npix` so the transformation remains
+auditable. Preparation does not use CWT detections, redshifts, or expert labels.
+Missing filters are allowed, and row-level validity cuts mean spectra may retain
+different wavelength cells.
+
+```python
+import meldz
+
+data = meldz.load_prepared_spectrum(
+    "/path/to/private/meldz_outputs/par028_spectra.csv", "00004"
+)
+setup = meldz.build_jwst_setup(
+    data,
+    observed_intervals=meldz.observed_intervals_from_filters(data),
+)
+```
+
+Pass `--keep-contamination` only for a targeted raw-flux sensitivity check.
+
+## Legacy `.dat` Reproduction
 
 For manuscript-format JWST spectra named like
 `Par028_00004.specG115pG150pG200_1D.dat`, MELDz can prepare a whole directory
@@ -81,9 +122,9 @@ Fit one prepared spectrum and write summaries/plots:
 python3 examples/fit_jwst_spectrum.py \
   --prepared-csv outputs/prepared_example_spectra.csv \
   --object-id 00004 \
-  --observed-interval 1.03 1.28 \
-  --observed-interval 1.33 1.67 \
-  --observed-interval 1.78 2.25 \
+  --observed-interval 1.010 1.283 \
+  --observed-interval 1.330 1.670 \
+  --observed-interval 1.751 2.240 \
   --grid full \
   --n-jobs auto \
   --output-dir outputs/example_fit
@@ -126,9 +167,9 @@ specification:
 setup = meldz.build_jwst_setup(
     data,
     observed_intervals=[
-        (1.03, 1.28),
-        (1.33, 1.67),
-        (1.78, 2.25),
+        (1.010, 1.283),
+        (1.330, 1.670),
+        (1.751, 2.240),
     ],
 )
 ```

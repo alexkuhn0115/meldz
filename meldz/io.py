@@ -3,10 +3,18 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
+from astropy.io import fits
 
 
 JWST_DAT_PATTERN = re.compile(r"^Par028_(\d{5})\.specG115pG150pG200_1D\.dat$")
+GRIZLI_SPEC1D_PATTERN = re.compile(r"^Par\d+_(\d{5})\.spec1D\.fits$")
+PASSAGE_PAR028_FILTER_INTERVALS_UM = {
+    "F115W": (1.010, 1.283),
+    "F150W": (1.330, 1.670),
+    "F200W": (1.751, 2.240),
+}
 
 
 def object_id_from_jwst_dat(path):
@@ -41,6 +49,129 @@ def read_jwst_dat(path, object_id=None):
             "flux": raw["flux"].to_numpy(float) * 1.0e20,
             "err": raw["error"].to_numpy(float) * 1.0e20,
         }
+    )
+
+
+def _object_id_from_grizli_spec1d(path):
+    match = GRIZLI_SPEC1D_PATTERN.match(Path(path).name)
+    if match is None:
+        raise ValueError(f"could not parse object ID from filename: {Path(path).name}")
+    return match.group(1)
+
+
+def read_grizli_spec1d(
+    path,
+    *,
+    observed_intervals=PASSAGE_PAR028_FILTER_INTERVALS_UM,
+    subtract_contam=True,
+    object_id=None,
+):
+    """Read the combined filter-level spectra from a Grizli ``spec1D.fits``.
+
+    The default filter windows match the PASSAGE Par028 analysis. Extensions
+    with an ``EXTVER`` value are orientation-specific and are not included in
+    the primary combined spectrum.
+    """
+    path = Path(path)
+    if object_id is None:
+        object_id = _object_id_from_grizli_spec1d(path)
+    object_id = f"{int(object_id):05d}" if str(object_id).isdigit() else str(object_id)
+    interval_items = list(observed_intervals.items())
+    frames = []
+    with fits.open(path) as hdul:
+        for filter_name, (lower, upper) in interval_items:
+            candidates = [
+                hdu
+                for hdu in hdul[1:]
+                if hdu.name == filter_name
+                and hdu.header.get("EXTVER") is None
+                and hasattr(hdu, "columns")
+            ]
+            if not candidates:
+                continue
+            if len(candidates) != 1:
+                raise ValueError(
+                    f"expected one combined unversioned {filter_name} HDU in {path}; "
+                    f"found {len(candidates)}"
+                )
+            table = candidates[0].data
+            required = {"wave", "flux", "ferr", "contam", "npix"}
+            missing = required.difference(table.names)
+            if missing:
+                raise ValueError(
+                    f"{path} {filter_name} HDU is missing columns: {sorted(missing)}"
+                )
+            wavelength = np.asarray(table["wave"], dtype=float) / 1.0e4
+            raw_flux = np.asarray(table["flux"], dtype=float) * 1.0e20
+            err = np.asarray(table["ferr"], dtype=float) * 1.0e20
+            contam = np.asarray(table["contam"], dtype=float) * 1.0e20
+            npix = np.asarray(table["npix"], dtype=int)
+            keep = (
+                np.isfinite(wavelength)
+                & np.isfinite(raw_flux)
+                & np.isfinite(err)
+                & np.isfinite(contam)
+                & (err > 0.0)
+                & (npix > 0)
+                & (wavelength > float(lower))
+                & (wavelength < float(upper))
+            )
+            flux = raw_flux - contam if subtract_contam else raw_flux.copy()
+            frames.append(
+                pd.DataFrame(
+                    {
+                        "object_id": object_id,
+                        "filter": filter_name,
+                        "wavelength": wavelength[keep],
+                        "flux": flux[keep],
+                        "err": err[keep],
+                        "raw_flux": raw_flux[keep],
+                        "contam": contam[keep],
+                        "npix": npix[keep],
+                    }
+                )
+            )
+    if not frames:
+        raise ValueError(f"no usable combined filter-level spectra found in {path}")
+    return pd.concat(frames, ignore_index=True)
+
+
+def observed_intervals_from_filters(
+    data,
+    filter_intervals=PASSAGE_PAR028_FILTER_INTERVALS_UM,
+):
+    """Return configured intervals for the filters represented in ``data``."""
+    data = pd.DataFrame(data)
+    if "filter" not in data:
+        raise ValueError("prepared spectrum must contain a 'filter' column")
+    present = set(data["filter"].astype(str))
+    unknown = present.difference(filter_intervals)
+    if unknown:
+        raise ValueError(f"no observed interval configured for filters: {sorted(unknown)}")
+    return [tuple(interval) for name, interval in filter_intervals.items() if name in present]
+
+
+def prepare_grizli_spec1d_batch(
+    data_dir,
+    *,
+    observed_intervals=PASSAGE_PAR028_FILTER_INTERVALS_UM,
+    subtract_contam=True,
+):
+    """Prepare all Par028 ``spec1D.fits`` spectra in a directory."""
+    data_dir = Path(data_dir)
+    files = sorted(data_dir.glob("Par028_*.spec1D.fits"))
+    if not files:
+        raise FileNotFoundError(f"no Grizli spec1D FITS files found in {data_dir}")
+    return pd.concat(
+        [
+            read_grizli_spec1d(
+                path,
+                observed_intervals=observed_intervals,
+                subtract_contam=subtract_contam,
+            )
+            for path in files
+        ],
+        ignore_index=True,
     )
 
 
