@@ -285,8 +285,8 @@ class StructuralParityTests(unittest.TestCase):
                     cov_case=1,
                 )
                 if spec_name == "spec_00004":
-                    self.assertAlmostEqual(got, 0.5423832764, places=5)
-                    self.assertGreater(abs(got - float(summary["sigma2"])), 0.05)
+                    self.assertAlmostEqual(got, 0.5988906909, places=5)
+                    self.assertLess(abs(got - float(summary["sigma2"])), 0.05)
                 else:
                     self.assertLess(abs(got - float(summary["sigma2"])), 1.0e-4)
 

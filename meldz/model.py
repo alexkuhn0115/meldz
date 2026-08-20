@@ -552,7 +552,7 @@ def estimate_sigma2(y, hyperparams, cov_case=1):
         neg_log_lik,
         x0=np.array([1.0, 2.0, 2.0]),
         method="L-BFGS-B",
-        bounds=[(0.2, None), (0.0, 4.0), (1.0, 3.0)],
+        bounds=[(0.0, None), (0.0, 4.0), (1.0, 3.0)],
     )
     return float(result.x[0])
 
