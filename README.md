@@ -15,8 +15,9 @@ packages named `meld` while keeping the project name MELDz.
 
 - `docs/jwst_workflow.md`: current JWST-oriented fitting workflow.
 - `docs/validation.md`: developer checks against the original R implementation.
-- `examples/jwst_single_spectrum_walkthrough.ipynb`: rendered legacy
-  single-spectrum walkthrough from raw `.dat` input to fit summaries and plots.
+- `examples/jwst_single_spectrum_walkthrough.ipynb`: rendered walkthrough using
+  a legacy public `.dat` input with the current revision model, fit summaries,
+  and plots.
 
 ## Citation And Related Work
 
