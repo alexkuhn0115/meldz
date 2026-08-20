@@ -663,15 +663,34 @@ def truncnorm_package_upper_orthant_mean(mean, cov, lower):
     return np.asarray(moments[1], dtype=float)
 
 
+def _require_finite_truncated_mean(value, backend):
+    value = np.asarray(value, dtype=float)
+    if not np.all(np.isfinite(value)):
+        raise RuntimeError(f"{backend} returned nonfinite truncated-normal moments")
+    return value, backend
+
+
 def truncated_mvn_mean(mean, cov, lower, backend="auto"):
     if backend == "analytic-gradient":
-        return mvn_upper_orthant_mean_analytic_gradient(mean, cov, lower), "analytic-gradient"
+        return _require_finite_truncated_mean(
+            mvn_upper_orthant_mean_analytic_gradient(mean, cov, lower),
+            "analytic-gradient",
+        )
     if backend == "truncnorm-package":
-        return truncnorm_package_upper_orthant_mean(mean, cov, lower), "truncnorm-package"
+        return _require_finite_truncated_mean(
+            truncnorm_package_upper_orthant_mean(mean, cov, lower),
+            "truncnorm-package",
+        )
     if backend == "finite-difference":
-        return mvn_upper_orthant_mean(mean, cov, lower), "finite-difference"
+        return _require_finite_truncated_mean(
+            mvn_upper_orthant_mean(mean, cov, lower),
+            "finite-difference",
+        )
     if backend == "rpy2-tmvtnorm":
-        return rpy2_tmvtnorm_upper_orthant_mean(mean, cov, lower), "rpy2-tmvtnorm"
+        return _require_finite_truncated_mean(
+            rpy2_tmvtnorm_upper_orthant_mean(mean, cov, lower),
+            "rpy2-tmvtnorm",
+        )
     if backend == "auto":
         for candidate in ("truncnorm-package", "rpy2-tmvtnorm", "analytic-gradient", "finite-difference"):
             try:
@@ -715,6 +734,39 @@ def make_alt_context(y, hyperparams, null_model, sigma2):
         ),
         "sqrtC": np.sqrt(null_model["C_inv_diag"]),
     }
+
+
+def _solve_eta_posterior(
+    weighted_design,
+    weighted_response,
+    prior_location,
+    prior_scale,
+):
+    """Solve the regularized Gaussian eta update, including rank-deficient designs."""
+    weighted_design = np.asarray(weighted_design, dtype=float)
+    weighted_response = np.asarray(weighted_response, dtype=float)
+    prior_location = np.asarray(prior_location, dtype=float)
+    prior_scale = np.asarray(prior_scale, dtype=float)
+
+    likelihood_precision = weighted_design.T @ weighted_design
+    likelihood_rhs = weighted_design.T @ weighted_response
+    prior_precision = 1.0 / prior_scale**2
+    posterior_precision = likelihood_precision + np.diag(prior_precision)
+    posterior_rhs = likelihood_rhs + prior_precision * prior_location
+
+    eta_ls = np.linalg.lstsq(
+        weighted_design,
+        weighted_response,
+        rcond=None,
+    )[0]
+    factor = cho_factor(posterior_precision, lower=False, check_finite=False)
+    posterior_mean = cho_solve(factor, posterior_rhs, check_finite=False)
+    posterior_cov = cho_solve(
+        factor,
+        np.eye(posterior_precision.shape[0]),
+        check_finite=False,
+    )
+    return eta_ls, posterior_cov, posterior_mean
 
 
 def compute_alt_loge_point(
@@ -767,11 +819,18 @@ def compute_alt_loge_point(
     eta_ls_base = alt_context["eta_ls_base"]
     WC = W_orth * sqrtC[:, None]
     bC = eta_ls_base * sqrtC
-    A = WC.T @ WC
-    b = WC.T @ bC
-    eta_ls = np.linalg.solve(A, b)
-    Sigma_post = np.linalg.inv(A + np.diag(b2_sq_inv))
-    mean_post = Sigma_post @ (A @ eta_ls + b2_sq_inv * a2_active)
+    # Original algebraic form (valid when A is nonsingular):
+    # A = WC.T @ WC
+    # b = WC.T @ bC
+    # eta_ls = np.linalg.solve(A, b)
+    # Sigma_post = np.linalg.inv(A + np.diag(b2_sq_inv))
+    # mean_post = Sigma_post @ (A @ eta_ls + b2_sq_inv * a2_active)
+    eta_ls, Sigma_post, mean_post = _solve_eta_posterior(
+        WC,
+        bC,
+        a2_active,
+        b2_active,
+    )
 
     Dmean_post = D @ mean_post
     DSigma_post = D @ Sigma_post @ D.T
