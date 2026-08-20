@@ -50,8 +50,12 @@ class RankDeficientEtaTests(unittest.TestCase):
         return_value=np.array([0.25]),
     )
     @patch(
+        "meldz.model.mvn_upper_orthant_mean",
+        return_value=np.array([0.50]),
+    )
+    @patch(
         "meldz.model.rpy2_tmvtnorm_upper_orthant_mean",
-        side_effect=RuntimeError("R backend unavailable"),
+        return_value=np.array([0.75]),
     )
     @patch(
         "meldz.model.truncnorm_package_upper_orthant_mean",
@@ -61,6 +65,7 @@ class RankDeficientEtaTests(unittest.TestCase):
         self,
         _truncnorm,
         _rpy2,
+        _finite_difference,
         _analytic,
     ):
         result, backend = truncated_mvn_mean(
@@ -72,6 +77,8 @@ class RankDeficientEtaTests(unittest.TestCase):
 
         np.testing.assert_allclose(result, [0.25])
         self.assertEqual(backend, "analytic-gradient")
+        _rpy2.assert_not_called()
+        _finite_difference.assert_not_called()
 
 
 if __name__ == "__main__":

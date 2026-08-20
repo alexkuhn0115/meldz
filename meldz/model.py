@@ -14,6 +14,7 @@ from scipy.stats import beta, multivariate_normal, norm
 R_MVN_CDF_OPTIONS = {"maxpts": 25000, "abseps": 1.0e-3, "releps": 0.0}
 STRICT_MVN_CDF_OPTIONS = {"maxpts": 1000000, "abseps": 1.0e-10, "releps": 1.0e-10}
 THREE_SIGMA_CRED_MASS = 0.9973002039367398
+AUTO_ETA_MOMENT_BACKENDS = ("truncnorm-package", "analytic-gradient")
 _WORKER_THREADPOOL_LIMIT = None
 
 
@@ -692,7 +693,9 @@ def truncated_mvn_mean(mean, cov, lower, backend="auto"):
             "rpy2-tmvtnorm",
         )
     if backend == "auto":
-        for candidate in ("truncnorm-package", "rpy2-tmvtnorm", "analytic-gradient", "finite-difference"):
+        # Production fallback only. The R and finite-difference implementations
+        # remain available when requested explicitly for parity and diagnostics.
+        for candidate in AUTO_ETA_MOMENT_BACKENDS:
             try:
                 return truncated_mvn_mean(mean, cov, lower, backend=candidate)
             except RuntimeError:
