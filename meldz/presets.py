@@ -378,6 +378,8 @@ def _build_configurable_jwst_setup(
         a2_vec=a2_vec,
         b2_vec=b2_vec,
         ratio_constraints=PASSAGE_RATIO_CONSTRAINTS,
+        a4=1.0,
+        b4=1.0,
         zmin=0.0,
         zmax=REVISION_ZETA_MAX,
         lower=lower,
