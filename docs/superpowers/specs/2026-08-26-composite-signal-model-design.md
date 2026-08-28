@@ -1,5 +1,12 @@
 # Composite Signal Model Design
 
+> **Status: deferred exploratory design.** This proposal is not the MELDz
+> default used for the manuscript revision. The frozen revision model retains
+> the single broad PASSAGE-informed alternative with its prespecified
+> strong/weak line-intensity priors. Prototype composite and line-inclusion
+> implementations remain isolated on experimental branches for possible future
+> work.
+
 ## Purpose
 
 MELDz will treat emission-line detection as a comparison between two top-level

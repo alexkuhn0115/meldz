@@ -1,5 +1,10 @@
 # Composite Signal Model Implementation Plan
 
+> **Status: superseded as a revision implementation plan.** The composite
+> signal model was explored on an isolated worktree but was not adopted as the
+> MELDz manuscript default. Retain this document only as design history and do
+> not execute it for the current revision.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Make MELDz's default JWST analysis compare the null model with a four-component composite signal model while retaining explicit component evidences, signal-conditional redshift inference, and auditable restricted-model behavior.
