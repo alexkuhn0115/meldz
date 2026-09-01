@@ -188,26 +188,25 @@ class PassageInformedSetupTests(unittest.TestCase):
         self.assertAlmostEqual(np.sum(hp.a2_vec[[s3_blue, s3_red]]), 0.08)
         self.assertAlmostEqual(np.sum(hp.b2_vec[[s3_blue, s3_red]]), 0.04)
 
-    def test_passage_setup_uses_variable_oii_and_sii_ratios(self):
+    def test_passage_setup_enforces_documented_oii_and_sii_ratio_directions(self):
         hp = meldz.build_jwst_setup(
             self.data,
             observed_intervals=self.observed_intervals,
             line_inventory="candidate_default",
         ).hyperparams
         np.testing.assert_allclose(hp.eta_fac[[0, 1, 9, 10]], 0.0)
-        active_idx = np.arange(1, len(hp.lab) + 1)
-        D, _ = get_constraints(active_idx, hp)
 
-        expected_rows = []
-        for left, right, lower, upper in [(0, 1, 0.38, 1.50), (9, 10, 0.42, 1.47)]:
-            lower_row = np.zeros(len(hp.lab))
-            lower_row[left], lower_row[right] = 1.0, -lower
-            upper_row = np.zeros(len(hp.lab))
-            upper_row[left], upper_row[right] = -1.0 / upper, 1.0
-            expected_rows.extend([lower_row, upper_row])
-        for expected in expected_rows:
-            self.assertTrue(any(np.allclose(row, expected) for row in D))
-        self.assertEqual(np.linalg.matrix_rank(D), D.shape[0])
+        oii_D, _ = get_constraints(np.array([1, 2]), hp)
+        for eta in ([1.0, 0.38], [1.0, 1.50]):
+            self.assertTrue(np.all(oii_D @ eta >= -1.0e-12))
+        for eta in ([1.0, 0.379], [1.0, 1.501]):
+            self.assertTrue(np.any(oii_D @ eta < -1.0e-12))
+
+        sii_D, _ = get_constraints(np.array([10, 11]), hp)
+        for eta in ([0.42, 1.0], [1.47, 1.0]):
+            self.assertTrue(np.all(sii_D @ eta >= -1.0e-12))
+        for eta in ([0.419, 1.0], [1.471, 1.0]):
+            self.assertTrue(np.any(sii_D @ eta < -1.0e-12))
 
     def test_passage_setup_uses_passage_fixed_ratios(self):
         hp = meldz.build_jwst_setup(
