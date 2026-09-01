@@ -56,6 +56,21 @@ JWST_LINE_TABLE = pd.DataFrame(
             2.5,
             0.0,
         ],
+        "eta_parent_ind": [
+            0,
+            1,
+            0,
+            0,
+            0,
+            5,
+            0,
+            0,
+            0,
+            9,
+            0,
+            11,
+            0,
+        ],
     }
 )
 
@@ -234,6 +249,7 @@ def build_legacy_jwst_setup(
     line_table = JWST_LINE_TABLE.copy()
     line_priors = JWST_LINE_PRIORS.copy()
     eta_fac = line_table["eta_fac"].to_numpy(float)
+    eta_parent_ind = line_table["eta_parent_ind"].to_numpy(int)
 
     hyperparams = Hyperparams(
         lambdas=lambdas,
@@ -241,8 +257,9 @@ def build_legacy_jwst_setup(
         lab=line_table["lab_wavelength"].to_numpy(float),
         lines=line_table["line_name"].astype(str).tolist(),
         eta_fac=eta_fac,
-        lab_free_ind=np.where(eta_fac == 0.0)[0] + 1,
-        lab_fix_ind=np.where(eta_fac != 0.0)[0] + 1,
+        eta_parent_ind=eta_parent_ind,
+        lab_free_ind=np.where(eta_parent_ind == 0)[0] + 1,
+        lab_fix_ind=np.where(eta_parent_ind != 0)[0] + 1,
         n_bases=15,
         degree=3,
         zmin=0.0,

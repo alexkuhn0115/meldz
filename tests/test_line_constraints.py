@@ -23,13 +23,25 @@ class LineConstraintTests(unittest.TestCase):
         hp = self.hyperparams
         indices = np.asarray(indices, dtype=int)
         eta_fac = hp.eta_fac[indices]
+        old_to_new = {
+            int(old_index): new_index + 1
+            for new_index, old_index in enumerate(indices)
+        }
+        eta_parent_ind = np.zeros(len(indices), dtype=int)
+        for new_index, old_index in enumerate(indices):
+            old_parent = int(hp.eta_parent_ind[old_index])
+            if old_parent != 0 and old_parent - 1 in old_to_new:
+                eta_parent_ind[new_index] = old_to_new[old_parent - 1]
+            else:
+                eta_fac[new_index] = 0.0
         return replace(
             hp,
             lab=hp.lab[indices],
             lines=[hp.lines[index] for index in indices],
             eta_fac=eta_fac,
-            lab_free_ind=np.where(eta_fac == 0.0)[0] + 1,
-            lab_fix_ind=np.where(eta_fac != 0.0)[0] + 1,
+            eta_parent_ind=eta_parent_ind,
+            lab_free_ind=np.where(eta_parent_ind == 0)[0] + 1,
+            lab_fix_ind=np.where(eta_parent_ind != 0)[0] + 1,
             a2_vec=hp.a2_vec[indices],
             b2_vec=hp.b2_vec[indices],
         )

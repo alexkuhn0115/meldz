@@ -161,6 +161,13 @@ class JWSTSetupTests(unittest.TestCase):
                 np.testing.assert_allclose(got.lab, expected.lab)
                 self.assertEqual(got.lines, expected.lines)
                 np.testing.assert_allclose(got.eta_fac, expected.eta_fac)
+                np.testing.assert_array_equal(
+                    got.eta_parent_ind, expected.eta_parent_ind
+                )
+                np.testing.assert_array_equal(
+                    got.eta_parent_ind,
+                    [0, 1, 0, 0, 0, 5, 0, 0, 0, 9, 0, 11, 0],
+                )
                 np.testing.assert_array_equal(got.lab_free_ind, expected.lab_free_ind)
                 np.testing.assert_array_equal(got.lab_fix_ind, expected.lab_fix_ind)
                 self.assertEqual(got.n_bases, expected.n_bases)

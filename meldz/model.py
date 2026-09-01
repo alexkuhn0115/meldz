@@ -188,6 +188,7 @@ def load_hyperparams_from_fixture(spec_dir):
         lab=lab_lines["lab_wavelength"].to_numpy(float),
         lines=lab_lines["line_name"].astype(str).tolist(),
         eta_fac=lab_lines["eta_fac"].to_numpy(float),
+        eta_parent_ind=lab_lines["eta_parent_ind"].to_numpy(int),
         lab_free_ind=np.where(lab_lines["is_free"].to_numpy(bool))[0] + 1,
         lab_fix_ind=np.where(lab_lines["is_fixed"].to_numpy(bool))[0] + 1,
         n_bases=int(scalars["n_bases"]),
