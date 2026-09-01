@@ -218,14 +218,13 @@ def get_active(lambdas, z_grid, hyperparams):
         active_star &= ~((shift > low) & (shift <= high))
     active_star = active_star.astype(int)
 
-    eta_fac_index = np.where(hyperparams.eta_fac != 0)[0]
+    fixed_child_index = np.where(hyperparams.eta_parent_ind != 0)[0]
     active_fac = np.ones_like(active_star)
     for i in range(len(z_grid)):
-        active_star_indices = set(np.where(active_star[i] == 1)[0] + 1)
-        for curr0 in eta_fac_index:
-            curr = curr0 + 1
-            if {curr - 1, curr}.issubset(active_star_indices):
-                active_fac[i, curr0] = 0
+        for child0 in fixed_child_index:
+            parent0 = int(hyperparams.eta_parent_ind[child0]) - 1
+            if active_star[i, parent0] and active_star[i, child0]:
+                active_fac[i, child0] = 0
 
     active = active_star * active_fac
     return {
@@ -267,7 +266,7 @@ def active_line_intensities(hyperparams, zeta, eta_free):
 
     for idx in np.where(active_star & ~active)[0]:
         eta_fac = float(hyperparams.eta_fac[idx])
-        parent = idx - 1
+        parent = int(hyperparams.eta_parent_ind[idx]) - 1
         if eta_fac == 0.0 or parent not in intensity_by_idx:
             continue
         intensity_by_idx[idx] = eta_fac * intensity_by_idx[parent]
@@ -431,9 +430,9 @@ def _line_width_scales(means, hyperparams):
 def compute_phi_matrix(zeta, delta, hyperparams):
     active_obj = get_active(hyperparams.lambdas, np.array([zeta]), hyperparams)
     active_star = active_obj["active_star"].ravel()
-    active_fac = active_obj["active_fac"].ravel()
-    active_star_inds = np.where(active_star == 1)[0] + 1
-    if active_star_inds.size == 0:
+    active = active_obj["active"].ravel()
+    active_free_idx = np.where(active == 1)[0]
+    if active_free_idx.size == 0:
         return np.zeros((hyperparams.lambdas.size, 0))
 
     means = lab_to_shift(hyperparams.lab, zeta)
@@ -445,23 +444,17 @@ def compute_phi_matrix(zeta, delta, hyperparams):
         stdev[None, :],
     )
 
-    n_lines = hyperparams.lab.size
-    A = np.zeros((n_lines, n_lines))
-    A[active_star_inds - 1, active_star_inds - 1] = 1.0
-
-    fixed_ind = np.where(active_fac != 1)[0] + 1
-    for fixed in fixed_ind:
-        A[fixed - 1, fixed - 1] = hyperparams.eta_fac[fixed - 1]
-        A[fixed - 1, fixed - 2] = 1.0
-
-    keep_rows = np.where(active_star == 1)[0] + 1
-    exclude = set(fixed_ind - 1)
-    keep_rows_filtered = np.array([r for r in keep_rows if r not in exclude])
-    A = A[keep_rows_filtered - 1, :]
-    A = A[:, np.sum(A, axis=0) != 0]
-
-    phi = phi_full[:, active_star == 1]
-    return phi @ A.T
+    columns = []
+    for free0 in active_free_idx:
+        column = phi_full[:, free0].copy()
+        children = np.where(
+            (np.asarray(hyperparams.eta_parent_ind, dtype=int) == free0 + 1)
+            & (active_star == 1)
+        )[0]
+        for child0 in children:
+            column += float(hyperparams.eta_fac[child0]) * phi_full[:, child0]
+        columns.append(column)
+    return np.column_stack(columns)
 
 
 def covariance_diag(hyperparams, sigma2, cov_case):
@@ -1512,7 +1505,7 @@ def sample_posterior_parameters(
                 & (np.asarray(hyperparams.eta_fac, dtype=float) != 0.0)
             )[0]
             for j in fixed_idx:
-                source = j - 1
+                source = int(hyperparams.eta_parent_ind[j]) - 1
                 if source < 0 or source >= len(all_eta_cols):
                     continue
                 source_col = all_eta_cols[source]
