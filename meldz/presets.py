@@ -6,7 +6,7 @@ from dataclasses import replace
 import numpy as np
 import pandas as pd
 
-from meldz.model import Hyperparams
+from meldz.model import Hyperparams, SUBMITTED_MINIMUM_RATIO_CONSTRAINTS
 
 
 JWST_LINE_TABLE = pd.DataFrame(
@@ -113,15 +113,46 @@ PASSAGE_WEAK_LOCATION = 0.08
 PASSAGE_WEAK_SCALE = 0.04
 PASSAGE_STRONG_LOCATION = 0.2
 PASSAGE_STRONG_SCALE = 0.1
+PASSAGE_PRIOR_CONFIGURATIONS = {
+    "elicited_primary": {
+        "weak_location": 0.08,
+        "weak_scale": 0.04,
+        "strong_location": 0.20,
+        "strong_scale": 0.10,
+    },
+    "passage_scale_sensitivity": {
+        "weak_location": 0.05,
+        "weak_scale": 0.025,
+        "strong_location": 0.10,
+        "strong_scale": 0.05,
+    },
+}
 PASSAGE_OII_REFERENCE_RATIO = 1.0
 PASSAGE_SII_REFERENCE_RATIO = 1.355
 PASSAGE_OIII_EXACT_RATIO = 3.0
 PASSAGE_SIII_EXACT_RATIO = 2.48
+PASSAGE_HALPHA_NII_RELATIVE_INTENSITIES = (1.0, 1.0 / 30.0, 1.0 / 10.0)
 PASSAGE_RATIO_CONSTRAINTS = (
     (("OII", 0.3727092), ("OII", 0.3729875), 0.38, 1.50),
     (("SII", 0.6718290), ("SII", 0.6732670), 0.42, 1.47),
 )
+PASSAGE_MINIMUM_RATIO_CONSTRAINTS = (
+    (("Hgamma", 0.4341684), ("Hbeta", 0.4862683), 2.10),
+    (("Hbeta", 0.4862683), ("Halpha", 0.6564610), 2.75),
+)
 PASSAGE_LINE_INVENTORIES = {
+    "passage_revision": {
+        "OII",
+        "Hgamma",
+        "Hbeta",
+        "OIII",
+        "Halpha",
+        "NII",
+        "SII",
+        "[SIII]",
+        "PaBeta",
+        "PaAlpha",
+    },
     "passage_core": {
         "OII",
         "Hbeta",
@@ -136,17 +167,63 @@ PASSAGE_LINE_INVENTORIES = {
         {"PaAlpha", "NeIII", "Hdelta", "PaGamma"}
     ),
 }
+PASSAGE_REVISION_LINE_TABLE = pd.DataFrame(
+    {
+        "lab_wavelength": [
+            0.3727092,
+            0.3729875,
+            0.4341684,
+            0.4862683,
+            0.4960295,
+            0.5008240,
+            0.6564610,
+            0.6549850,
+            0.6585280,
+            0.6718290,
+            0.6732670,
+            0.9071100,
+            0.9533200,
+            1.2821600,
+            1.8756100,
+        ],
+        "line_name": [
+            "OII",
+            "OII",
+            "Hgamma",
+            "Hbeta",
+            "OIII",
+            "OIII",
+            "Halpha",
+            "NII",
+            "NII",
+            "SII",
+            "SII",
+            "[SIII]",
+            "[SIII]",
+            "PaBeta",
+            "PaAlpha",
+        ],
+    }
+)
 PASSAGE_ADDITIONAL_LINES = pd.DataFrame(
     {
-        "lab_wavelength": [0.3868760, 0.4101734, 1.0941100, 1.8756100],
-        "line_name": ["NeIII", "Hdelta", "PaGamma", "PaAlpha"],
+        "lab_wavelength": [0.3868760, 0.4101734, 1.0941100],
+        "line_name": ["NeIII", "Hdelta", "PaGamma"],
     }
 )
 
 
-def _fixed_ratio_feature_hyperparameters(total_location, total_scale, ratio):
-    first_weight = 1.0 / (1.0 + float(ratio))
-    weights = np.array([first_weight, float(ratio) * first_weight])
+def _fixed_ratio_feature_hyperparameters(
+    total_location,
+    total_scale,
+    relative_intensities,
+):
+    weights = np.asarray(relative_intensities, dtype=float)
+    if weights.ndim != 1 or weights.size == 0:
+        raise ValueError("relative_intensities must be a nonempty vector")
+    if not np.all(np.isfinite(weights)) or np.any(weights <= 0.0):
+        raise ValueError("relative_intensities must be finite and positive")
+    weights = weights / weights.sum()
     return weights * float(total_location), weights * float(total_scale)
 
 
@@ -167,10 +244,8 @@ JWST_MISSING_INTERVALS = np.array(
 JWST_DELTA_GRID = np.array([1.0, 1.5, 2.0, 2.5, 3.0])
 JWST_ZETA_RESOLUTION = 0.001
 JWST_ZETA_GRID = np.round(np.arange(0.001, 4.0, JWST_ZETA_RESOLUTION), 3)
-REVISION_ZETA_MAX = 5.03
-REVISION_ZETA_GRID = np.round(
-    np.arange(0.001, REVISION_ZETA_MAX, JWST_ZETA_RESOLUTION), 3
-)
+REVISION_ZETA_MAX = 4.0
+REVISION_ZETA_GRID = JWST_ZETA_GRID.copy()
 
 
 @dataclass(frozen=True)
@@ -275,6 +350,7 @@ def build_legacy_jwst_setup(
         b4=3.0,
         a2_vec=line_priors["a2"].to_numpy(float),
         b2_vec=line_priors["b2"].to_numpy(float),
+        minimum_ratio_constraints=SUBMITTED_MINIMUM_RATIO_CONSTRAINTS,
     )
     return JWSTSetup(
         hyperparams=hyperparams,
@@ -288,7 +364,7 @@ def _build_configurable_jwst_setup(
     data,
     *,
     observed_intervals,
-    line_inventory="passage_core",
+    line_inventory="passage_revision",
     weak_location=PASSAGE_WEAK_LOCATION,
     weak_scale=PASSAGE_WEAK_SCALE,
     strong_location=PASSAGE_STRONG_LOCATION,
@@ -318,16 +394,17 @@ def _build_configurable_jwst_setup(
         observed_intervals,
     )
     line_table = pd.concat(
-        [JWST_LINE_TABLE[["lab_wavelength", "line_name"]], PASSAGE_ADDITIONAL_LINES],
+        [PASSAGE_REVISION_LINE_TABLE, PASSAGE_ADDITIONAL_LINES],
         ignore_index=True,
     )
     line_table = line_table.loc[
         line_table["line_name"].isin(PASSAGE_LINE_INVENTORIES[line_inventory])
-    ].sort_values("lab_wavelength", ignore_index=True)
+    ].reset_index(drop=True)
 
     lines = line_table["line_name"].astype(str).tolist()
     lab = line_table["lab_wavelength"].to_numpy(float)
     eta_fac = np.zeros(len(line_table), dtype=float)
+    eta_parent_ind = np.zeros(len(line_table), dtype=int)
     a2_vec = np.full(len(line_table), weak_location, dtype=float)
     b2_vec = np.full(len(line_table), weak_scale, dtype=float)
 
@@ -343,6 +420,8 @@ def _build_configurable_jwst_setup(
     oiii_blue = line_index("OIII", 0.4960295)
     oiii_red = line_index("OIII", 0.5008240)
     halpha = line_index("Halpha", 0.6564610)
+    nii_blue = line_index("NII", 0.6549850)
+    nii_red = line_index("NII", 0.6585280)
     sii_blue = line_index("SII", 0.6718290)
     sii_red = line_index("SII", 0.6732670)
     siii_blue = line_index("[SIII]", 0.9071100)
@@ -357,14 +436,26 @@ def _build_configurable_jwst_setup(
         b2_vec[[oii_blue, oii_red]] = scales
     if oiii_blue is not None and oiii_red is not None:
         eta_fac[oiii_red] = PASSAGE_OIII_EXACT_RATIO
+        eta_parent_ind[oiii_red] = oiii_blue + 1
         locations, scales = _fixed_ratio_feature_hyperparameters(
             strong_location,
             strong_scale,
-            PASSAGE_OIII_EXACT_RATIO,
+            (1.0, PASSAGE_OIII_EXACT_RATIO),
         )
         a2_vec[[oiii_blue, oiii_red]] = locations
         b2_vec[[oiii_blue, oiii_red]] = scales
-    if halpha is not None:
+    if halpha is not None and nii_blue is not None and nii_red is not None:
+        eta_fac[nii_blue] = PASSAGE_HALPHA_NII_RELATIVE_INTENSITIES[1]
+        eta_fac[nii_red] = PASSAGE_HALPHA_NII_RELATIVE_INTENSITIES[2]
+        eta_parent_ind[[nii_blue, nii_red]] = halpha + 1
+        locations, scales = _fixed_ratio_feature_hyperparameters(
+            strong_location,
+            strong_scale,
+            PASSAGE_HALPHA_NII_RELATIVE_INTENSITIES,
+        )
+        a2_vec[[halpha, nii_blue, nii_red]] = locations
+        b2_vec[[halpha, nii_blue, nii_red]] = scales
+    elif halpha is not None:
         a2_vec[halpha] = strong_location
         b2_vec[halpha] = strong_scale
     if sii_blue is not None and sii_red is not None:
@@ -377,10 +468,11 @@ def _build_configurable_jwst_setup(
         b2_vec[[sii_blue, sii_red]] = scales
     if siii_blue is not None and siii_red is not None:
         eta_fac[siii_red] = PASSAGE_SIII_EXACT_RATIO
+        eta_parent_ind[siii_red] = siii_blue + 1
         locations, scales = _fixed_ratio_feature_hyperparameters(
             weak_location,
             weak_scale,
-            PASSAGE_SIII_EXACT_RATIO,
+            (1.0, PASSAGE_SIII_EXACT_RATIO),
         )
         a2_vec[[siii_blue, siii_red]] = locations
         b2_vec[[siii_blue, siii_red]] = scales
@@ -390,13 +482,15 @@ def _build_configurable_jwst_setup(
         lab=lab,
         lines=lines,
         eta_fac=eta_fac,
-        lab_free_ind=np.where(eta_fac == 0.0)[0] + 1,
-        lab_fix_ind=np.where(eta_fac != 0.0)[0] + 1,
+        eta_parent_ind=eta_parent_ind,
+        lab_free_ind=np.where(eta_parent_ind == 0)[0] + 1,
+        lab_fix_ind=np.where(eta_parent_ind != 0)[0] + 1,
         a2_vec=a2_vec,
         b2_vec=b2_vec,
+        minimum_ratio_constraints=PASSAGE_MINIMUM_RATIO_CONSTRAINTS,
         ratio_constraints=PASSAGE_RATIO_CONSTRAINTS,
-        a4=1.0,
-        b4=1.0,
+        a4=3.0,
+        b4=3.0,
         zmin=0.0,
         zmax=REVISION_ZETA_MAX,
         lower=lower,
@@ -410,7 +504,7 @@ def build_jwst_setup(
     data,
     *,
     observed_intervals,
-    line_inventory="passage_core",
+    line_inventory="passage_revision",
     weak_location=PASSAGE_WEAK_LOCATION,
     weak_scale=PASSAGE_WEAK_SCALE,
     strong_location=PASSAGE_STRONG_LOCATION,

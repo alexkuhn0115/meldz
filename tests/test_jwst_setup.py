@@ -49,7 +49,7 @@ class JWSTSetupTests(unittest.TestCase):
             [[1.2, 1.7]],
         )
 
-    def test_revision_jwst_setup_uses_uniform_redshift_prior(self):
+    def test_revision_jwst_setup_uses_scaled_beta_redshift_prior(self):
         data = pd.DataFrame(
             {
                 "wavelength": [1.0, 1.1],
@@ -64,8 +64,8 @@ class JWSTSetupTests(unittest.TestCase):
         )
         legacy = meldz.build_legacy_jwst_setup(data)
 
-        self.assertEqual(revision.hyperparams.a4, 1.0)
-        self.assertEqual(revision.hyperparams.b4, 1.0)
+        self.assertEqual(revision.hyperparams.a4, 3.0)
+        self.assertEqual(revision.hyperparams.b4, 3.0)
         self.assertEqual(legacy.hyperparams.a4, 3.0)
         self.assertEqual(legacy.hyperparams.b4, 3.0)
 

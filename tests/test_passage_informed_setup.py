@@ -6,6 +6,7 @@ import pandas as pd
 
 import meldz
 from meldz.model import get_constraints
+from meldz.presets import PASSAGE_PRIOR_CONFIGURATIONS
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,15 +30,39 @@ class PassageInformedSetupTests(unittest.TestCase):
         )
         hp = setup.hyperparams
 
-        self.assertEqual(
-            set(hp.lines),
-            {"OII", "Hbeta", "OIII", "Halpha", "[SIII]", "PaBeta", "PaAlpha"},
+        expected = [
+            ("OII", 0.3727092),
+            ("OII", 0.3729875),
+            ("Hgamma", 0.4341684),
+            ("Hbeta", 0.4862683),
+            ("OIII", 0.4960295),
+            ("OIII", 0.5008240),
+            ("Halpha", 0.6564610),
+            ("NII", 0.6549850),
+            ("NII", 0.6585280),
+            ("SII", 0.6718290),
+            ("SII", 0.6732670),
+            ("[SIII]", 0.9071100),
+            ("[SIII]", 0.9533200),
+            ("PaBeta", 1.2821600),
+            ("PaAlpha", 1.8756100),
+        ]
+        self.assertEqual(hp.lines, [name for name, _ in expected])
+        np.testing.assert_allclose(hp.lab, [wave for _, wave in expected])
+        np.testing.assert_array_equal(
+            hp.eta_parent_ind,
+            [0, 0, 0, 0, 0, 5, 0, 7, 7, 0, 0, 0, 12, 0, 0],
+        )
+        np.testing.assert_allclose(
+            hp.eta_fac,
+            [0, 0, 0, 0, 0, 3, 0, 1 / 30, 1 / 10, 0, 0, 0, 2.48, 0, 0],
         )
         self.assertEqual(setup.zeta_grid[0], 0.001)
-        self.assertEqual(setup.zeta_grid[-1], 5.029)
-        self.assertEqual(len(setup.zeta_grid), 5029)
+        self.assertEqual(setup.zeta_grid[-1], 3.999)
+        self.assertEqual(len(setup.zeta_grid), 3999)
         self.assertEqual(hp.zmin, 0.0)
-        self.assertEqual(hp.zmax, 5.03)
+        self.assertEqual(hp.zmax, 4.0)
+        self.assertEqual((hp.a4, hp.b4), (3.0, 3.0))
         np.testing.assert_allclose(setup.delta_grid, [1.0, 1.5, 2.0, 2.5, 3.0])
 
         idx = {
@@ -46,8 +71,8 @@ class PassageInformedSetupTests(unittest.TestCase):
         }
         halpha = idx[("Halpha", round(0.6564610, 7))]
         hbeta = idx[("Hbeta", round(0.4862683, 7))]
-        self.assertAlmostEqual(hp.a2_vec[halpha], 0.2)
-        self.assertAlmostEqual(hp.b2_vec[halpha], 0.1)
+        self.assertAlmostEqual(hp.a2_vec[halpha], 0.2 * 15 / 17)
+        self.assertAlmostEqual(hp.b2_vec[halpha], 0.1 * 15 / 17)
         self.assertAlmostEqual(hp.a2_vec[hbeta], 0.08)
         self.assertAlmostEqual(hp.b2_vec[hbeta], 0.04)
 
@@ -66,10 +91,21 @@ class PassageInformedSetupTests(unittest.TestCase):
         o3_blue = idx[("OIII", round(0.4960295, 7))]
         o3_red = idx[("OIII", round(0.5008240, 7))]
         halpha = idx[("Halpha", round(0.6564610, 7))]
-        self.assertAlmostEqual(hp.a2_vec[o3_red], 0.75 * hp.a2_vec[halpha])
-        self.assertAlmostEqual(hp.b2_vec[o3_red], 0.75 * hp.b2_vec[halpha])
-        self.assertAlmostEqual(hp.a2_vec[o3_blue], 0.25 * hp.a2_vec[halpha])
-        self.assertAlmostEqual(hp.b2_vec[o3_blue], 0.25 * hp.b2_vec[halpha])
+        self.assertAlmostEqual(hp.a2_vec[o3_red], 0.15)
+        self.assertAlmostEqual(hp.b2_vec[o3_red], 0.075)
+        self.assertAlmostEqual(hp.a2_vec[o3_blue], 0.05)
+        self.assertAlmostEqual(hp.b2_vec[o3_blue], 0.025)
+
+        nii_blue = idx[("NII", round(0.6549850, 7))]
+        nii_red = idx[("NII", round(0.6585280, 7))]
+        np.testing.assert_allclose(
+            hp.a2_vec[[halpha, nii_blue, nii_red]],
+            0.2 * np.array([15 / 17, 1 / 34, 3 / 34]),
+        )
+        np.testing.assert_allclose(
+            hp.b2_vec[[halpha, nii_blue, nii_red]],
+            0.1 * np.array([15 / 17, 1 / 34, 3 / 34]),
+        )
 
         for name in ("Hbeta", "PaBeta", "PaAlpha"):
             line_index = hp.lines.index(name)
@@ -96,6 +132,8 @@ class PassageInformedSetupTests(unittest.TestCase):
         o3_blue = idx[("OIII", round(0.4960295, 7))]
         o3_red = idx[("OIII", round(0.5008240, 7))]
         halpha = idx[("Halpha", round(0.6564610, 7))]
+        nii_blue = idx[("NII", round(0.6549850, 7))]
+        nii_red = idx[("NII", round(0.6585280, 7))]
         s2_blue = idx[("SII", round(0.6718290, 7))]
         s2_red = idx[("SII", round(0.6732670, 7))]
         s3_blue = idx[("[SIII]", round(0.9071100, 7))]
@@ -103,8 +141,14 @@ class PassageInformedSetupTests(unittest.TestCase):
 
         np.testing.assert_allclose(hp.a2_vec[[o3_blue, o3_red]], [0.05, 0.15])
         np.testing.assert_allclose(hp.b2_vec[[o3_blue, o3_red]], [0.025, 0.075])
-        self.assertAlmostEqual(hp.a2_vec[halpha], 0.2)
-        self.assertAlmostEqual(hp.b2_vec[halpha], 0.1)
+        np.testing.assert_allclose(
+            hp.a2_vec[[halpha, nii_blue, nii_red]],
+            0.2 * np.array([15 / 17, 1 / 34, 3 / 34]),
+        )
+        np.testing.assert_allclose(
+            hp.b2_vec[[halpha, nii_blue, nii_red]],
+            0.1 * np.array([15 / 17, 1 / 34, 3 / 34]),
+        )
 
         np.testing.assert_allclose(hp.a2_vec[[o2_blue, o2_red]], [0.04, 0.04])
         np.testing.assert_allclose(
@@ -135,6 +179,12 @@ class PassageInformedSetupTests(unittest.TestCase):
         self.assertAlmostEqual(np.linalg.norm(hp.b2_vec[[s2_blue, s2_red]]), 0.04)
         self.assertAlmostEqual(np.sum(hp.a2_vec[[o3_blue, o3_red]]), 0.2)
         self.assertAlmostEqual(np.sum(hp.b2_vec[[o3_blue, o3_red]]), 0.1)
+        self.assertAlmostEqual(
+            np.sum(hp.a2_vec[[halpha, nii_blue, nii_red]]), 0.2
+        )
+        self.assertAlmostEqual(
+            np.sum(hp.b2_vec[[halpha, nii_blue, nii_red]]), 0.1
+        )
         self.assertAlmostEqual(np.sum(hp.a2_vec[[s3_blue, s3_red]]), 0.08)
         self.assertAlmostEqual(np.sum(hp.b2_vec[[s3_blue, s3_red]]), 0.04)
 
@@ -144,12 +194,12 @@ class PassageInformedSetupTests(unittest.TestCase):
             observed_intervals=self.observed_intervals,
             line_inventory="candidate_default",
         ).hyperparams
-        np.testing.assert_allclose(hp.eta_fac[[0, 1, 8, 9]], 0.0)
+        np.testing.assert_allclose(hp.eta_fac[[0, 1, 9, 10]], 0.0)
         active_idx = np.arange(1, len(hp.lab) + 1)
         D, _ = get_constraints(active_idx, hp)
 
         expected_rows = []
-        for left, right, lower, upper in [(0, 1, 0.38, 1.50), (8, 9, 0.42, 1.47)]:
+        for left, right, lower, upper in [(0, 1, 0.38, 1.50), (9, 10, 0.42, 1.47)]:
             lower_row = np.zeros(len(hp.lab))
             lower_row[left], lower_row[right] = 1.0, -lower
             upper_row = np.zeros(len(hp.lab))
@@ -224,6 +274,32 @@ class PassageInformedSetupTests(unittest.TestCase):
         self.assertAlmostEqual(hp.b2_vec[oii_blue], 0.02 / np.sqrt(2.0))
         self.assertAlmostEqual(hp.a2_vec[halpha], 0.2)
         self.assertAlmostEqual(hp.b2_vec[halpha], 0.1)
+
+    def test_named_prior_configurations_match_the_frozen_pair(self):
+        self.assertEqual(
+            PASSAGE_PRIOR_CONFIGURATIONS,
+            {
+                "elicited_primary": {
+                    "weak_location": 0.08,
+                    "weak_scale": 0.04,
+                    "strong_location": 0.20,
+                    "strong_scale": 0.10,
+                },
+                "passage_scale_sensitivity": {
+                    "weak_location": 0.05,
+                    "weak_scale": 0.025,
+                    "strong_location": 0.10,
+                    "strong_scale": 0.05,
+                },
+            },
+        )
+        for values in PASSAGE_PRIOR_CONFIGURATIONS.values():
+            hp = meldz.build_jwst_setup(
+                self.data,
+                observed_intervals=self.observed_intervals,
+                **values,
+            ).hyperparams
+            self.assertEqual(len(hp.lab), 15)
 
     def test_passage_setup_supports_named_line_inventories(self):
         core = meldz.build_jwst_setup(

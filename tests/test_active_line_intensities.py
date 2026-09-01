@@ -40,6 +40,7 @@ class ActiveLineIntensitiesTest(unittest.TestCase):
             b4=1.0,
             a2_vec=np.array([0.3, 0.1, 0.01, 0.03]),
             b2_vec=np.array([0.1, 0.1, 0.01, 0.01]),
+            minimum_ratio_constraints=tuple(),
         )
 
     def test_expands_fixed_companion_intensities_without_changing_get_active(self):
@@ -67,6 +68,7 @@ class ActiveLineIntensitiesTest(unittest.TestCase):
             b4=1.0,
             a2_vec=np.ones(2),
             b2_vec=np.ones(2),
+            minimum_ratio_constraints=tuple(),
         )
 
         table = meldz.active_line_intensities(
@@ -183,6 +185,7 @@ class ActiveLineIntensitiesTest(unittest.TestCase):
             b4=1.0,
             a2_vec=np.ones(2),
             b2_vec=np.ones(2),
+            minimum_ratio_constraints=tuple(),
         )
 
         with self.assertRaisesRegex(ValueError, "eta_free has length"):

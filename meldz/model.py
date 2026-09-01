@@ -16,6 +16,10 @@ STRICT_MVN_CDF_OPTIONS = {"maxpts": 1000000, "abseps": 1.0e-10, "releps": 1.0e-1
 THREE_SIGMA_CRED_MASS = 0.9973002039367398
 AUTO_ETA_MOMENT_BACKENDS = ("truncnorm-package", "analytic-gradient")
 _WORKER_THREADPOOL_LIMIT = None
+SUBMITTED_MINIMUM_RATIO_CONSTRAINTS = (
+    (("Hgamma", 0.4341684), ("Hbeta", 0.4862683), 2.173913),
+    (("Hbeta", 0.4862683), ("Halpha", 0.6564610), 2.86),
+)
 
 
 def _validate_prior_prob_alt(prior_prob_alt):
@@ -94,6 +98,7 @@ class Hyperparams:
     b4: float
     a2_vec: np.ndarray
     b2_vec: np.ndarray
+    minimum_ratio_constraints: tuple
     ratio_constraints: tuple = ()
     line_width_transition: float | None = None
     blue_to_red_width_ratio: float = 1.0
@@ -132,7 +137,7 @@ class Hyperparams:
             raise ValueError(
                 "each eta_parent_ind must be zero or a valid one-based line index"
             )
-        if np.any(parents[np.arange(n_lines) + 1 == parents] != 0):
+        if np.any(parents == np.arange(n_lines) + 1):
             raise ValueError("a constrained child cannot be its own parent")
         if np.any(factors[free] != 0.0):
             raise ValueError("free lines must have zero eta_fac")
@@ -167,6 +172,16 @@ class Hyperparams:
                     raise ValueError("eta_parent_ind contains a cycle")
                 seen.add(current)
                 current = int(parents[current]) - 1
+
+        for constraint in self.minimum_ratio_constraints:
+            if len(constraint) != 3:
+                raise ValueError(
+                    "minimum_ratio_constraints entries must contain two line "
+                    "identities and a positive minimum ratio"
+                )
+            _, _, minimum_ratio = constraint
+            if not np.isfinite(minimum_ratio) or minimum_ratio <= 0.0:
+                raise ValueError("minimum line-intensity ratios must be positive")
 
 
 def lab_to_shift(lab, z):
@@ -206,6 +221,7 @@ def load_hyperparams_from_fixture(spec_dir):
         b4=float(scalars["b4"]),
         a2_vec=line_priors["a2"].to_numpy(float),
         b2_vec=line_priors["b2"].to_numpy(float),
+        minimum_ratio_constraints=SUBMITTED_MINIMUM_RATIO_CONSTRAINTS,
     ), bg_basis
 
 
@@ -315,12 +331,6 @@ def remove_redundant_unit_rows(matrix, tol=1.0e-12):
     return matrix[keep]
 
 
-_BALMER_CONSTRAINTS = (
-    (("Hgamma", 0.4341684), ("Hbeta", 0.4862683), 2.173913),
-    (("Hbeta", 0.4862683), ("Halpha", 0.6564610), 2.86),
-)
-
-
 def _line_catalog_index(hyperparams, identity):
     name, wavelength = identity
     matches = [
@@ -344,7 +354,11 @@ def get_constraints(active_idx, hyperparams):
     D = np.eye(m)
 
     active_set = set(active_idx)
-    for weaker_identity, stronger_identity, minimum_ratio in _BALMER_CONSTRAINTS:
+    for (
+        weaker_identity,
+        stronger_identity,
+        minimum_ratio,
+    ) in hyperparams.minimum_ratio_constraints:
         weaker = _line_catalog_index(hyperparams, weaker_identity)
         stronger = _line_catalog_index(hyperparams, stronger_identity)
         if weaker is None or stronger is None:

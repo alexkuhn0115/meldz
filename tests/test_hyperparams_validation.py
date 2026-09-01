@@ -30,6 +30,7 @@ def make_hyperparams(**updates):
         b4=1.0,
         a2_vec=np.ones(2),
         b2_vec=np.ones(2),
+        minimum_ratio_constraints=tuple(),
     )
     values.update(updates)
     return meldz.Hyperparams(**values)

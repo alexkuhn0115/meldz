@@ -25,8 +25,10 @@ def dense_setup():
     hyperparams = replace(
         setup.hyperparams,
         eta_fac=np.zeros_like(setup.hyperparams.eta_fac),
+        eta_parent_ind=np.zeros_like(setup.hyperparams.eta_parent_ind),
         lab_free_ind=np.arange(1, len(setup.hyperparams.lab) + 1),
         lab_fix_ind=np.array([], dtype=int),
+        minimum_ratio_constraints=(),
         ratio_constraints=(),
     )
     return hyperparams

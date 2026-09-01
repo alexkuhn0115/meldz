@@ -85,5 +85,26 @@ class LineConstraintTests(unittest.TestCase):
         self.assertHasRow(D, [1.0, 0.0, -2.86])
         self.assertEqual(D.shape, (3, 3))
 
+    def test_revision_setup_uses_conservative_balmer_bounds(self):
+        data = pd.DataFrame(
+            {
+                "wavelength": [1.0, 1.1, 1.2],
+                "flux": [0.0, 1.0, 0.0],
+                "err": [0.2, 0.2, 0.2],
+            }
+        )
+        hp = meldz.build_jwst_setup(
+            data,
+            observed_intervals=[(1.0, 1.2)],
+        ).hyperparams
+        indices = np.array(
+            [hp.lines.index("Hgamma"), hp.lines.index("Hbeta"), hp.lines.index("Halpha")]
+        )
+        active_idx = indices + 1
+        D, _ = get_constraints(active_idx, hp)
+
+        self.assertHasRow(D, [-2.10, 1.0, 0.0])
+        self.assertHasRow(D, [0.0, -2.75, 1.0])
+
 if __name__ == "__main__":
     unittest.main()
