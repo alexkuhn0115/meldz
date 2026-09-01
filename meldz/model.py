@@ -76,6 +76,7 @@ class Hyperparams:
     lab: np.ndarray
     lines: list[str]
     eta_fac: np.ndarray
+    eta_parent_ind: np.ndarray
     lab_free_ind: np.ndarray
     lab_fix_ind: np.ndarray
     n_bases: int
@@ -97,6 +98,75 @@ class Hyperparams:
     line_width_transition: float | None = None
     blue_to_red_width_ratio: float = 1.0
     smooth_line_width_fractional_change: float = 0.0
+
+    def __post_init__(self):
+        line_arrays = {
+            "lab": np.asarray(self.lab),
+            "lines": np.asarray(self.lines, dtype=object),
+            "eta_fac": np.asarray(self.eta_fac),
+            "eta_parent_ind": np.asarray(self.eta_parent_ind),
+            "a2_vec": np.asarray(self.a2_vec),
+            "b2_vec": np.asarray(self.b2_vec),
+        }
+        lengths = {name: len(values) for name, values in line_arrays.items()}
+        if len(set(lengths.values())) != 1:
+            raise ValueError(
+                "lab, lines, eta_fac, eta_parent_ind, a2_vec, and b2_vec "
+                "must have the same length"
+            )
+
+        n_lines = lengths["lab"]
+        parents_raw = np.asarray(self.eta_parent_ind)
+        if parents_raw.ndim != 1 or not np.all(np.isfinite(parents_raw)):
+            raise ValueError("eta_parent_ind must be a finite one-dimensional array")
+        if not np.all(parents_raw == np.round(parents_raw)):
+            raise ValueError("eta_parent_ind must contain integer indices")
+        parents = parents_raw.astype(int)
+        factors = np.asarray(self.eta_fac, dtype=float)
+        if factors.ndim != 1:
+            raise ValueError("eta_fac must be a one-dimensional array")
+
+        free = parents == 0
+        fixed = ~free
+        if np.any((parents < 0) | (parents > n_lines)):
+            raise ValueError(
+                "each eta_parent_ind must be zero or a valid one-based line index"
+            )
+        if np.any(parents[np.arange(n_lines) + 1 == parents] != 0):
+            raise ValueError("a constrained child cannot be its own parent")
+        if np.any(factors[free] != 0.0):
+            raise ValueError("free lines must have zero eta_fac")
+        if np.any(~np.isfinite(factors[fixed])) or np.any(factors[fixed] <= 0.0):
+            raise ValueError(
+                "constrained children must have finite positive eta_fac"
+            )
+
+        expected_free = np.where(free)[0] + 1
+        expected_fixed = np.where(fixed)[0] + 1
+        if not np.array_equal(
+            np.asarray(self.lab_free_ind, dtype=int), expected_free
+        ):
+            raise ValueError("lab_free_ind is inconsistent with eta_parent_ind")
+        if not np.array_equal(
+            np.asarray(self.lab_fix_ind, dtype=int), expected_fixed
+        ):
+            raise ValueError("lab_fix_ind is inconsistent with eta_parent_ind")
+
+        for child0 in np.where(fixed)[0]:
+            parent0 = parents[child0] - 1
+            if parents[parent0] != 0:
+                raise ValueError(
+                    "each constrained child's parent must be a free line"
+                )
+
+        for start in np.where(fixed)[0]:
+            seen = set()
+            current = int(start)
+            while parents[current] != 0:
+                if current in seen:
+                    raise ValueError("eta_parent_ind contains a cycle")
+                seen.add(current)
+                current = int(parents[current]) - 1
 
 
 def lab_to_shift(lab, z):
