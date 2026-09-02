@@ -11,6 +11,7 @@ from meldz.model import (
     compute_null_model,
     covariance_diag,
     estimate_delta_at_zeta,
+    fit_linedet_grid,
     make_alt_context,
     sample_posterior_predictive,
     sample_truncated_mvn_linear,
@@ -286,3 +287,94 @@ def sample_model_posterior_predictive(
         "zeta": sampled_zeta,
         "delta": sampled_delta,
     }
+
+
+def posterior_predictive_check(
+    y,
+    hyperparams,
+    fit_result,
+    *,
+    model="selected",
+    n_draws=1000,
+    seed=1,
+    delta_grid=None,
+    segment_labels=None,
+    local_threshold=0.05,
+    required_run_length=5,
+    cov_case=1,
+):
+    """Run global and wavelength-local posterior predictive checks."""
+    if model not in {"selected", "M0", "M1"}:
+        raise ValueError("model must be 'selected', 'M0', or 'M1'")
+    selected_model = model
+    if selected_model == "selected":
+        selected_model = (
+            "M1" if float(fit_result["log_BF"]) >= float(np.log(9.0)) else "M0"
+        )
+    sampled = sample_model_posterior_predictive(
+        y,
+        hyperparams,
+        fit_result,
+        model=selected_model,
+        n_draws=n_draws,
+        seed=seed,
+        delta_grid=delta_grid,
+        cov_case=cov_case,
+    )
+    diagnostic = summarize_posterior_predictive(
+        y,
+        sampled["m"],
+        sampled["y_tilde"],
+        sampled["predictive_sd"],
+        wavelengths=hyperparams.lambdas,
+        segment_labels=segment_labels,
+        local_threshold=local_threshold,
+        required_run_length=required_run_length,
+    )
+    summary = dict(diagnostic["summary"])
+    summary.update(
+        {
+            "selected_model": selected_model,
+            "seed": int(seed),
+            "n_draws": int(n_draws),
+        }
+    )
+    return {
+        "summary": summary,
+        "wavelength": diagnostic["wavelength"],
+        "draws": sampled,
+    }
+
+
+def fit_and_check(
+    y,
+    hyperparams,
+    zeta_grid,
+    delta_grid,
+    *,
+    n_ppc_draws=1000,
+    ppc_seed=1,
+    ppc_model="selected",
+    segment_labels=None,
+    **fit_kwargs,
+):
+    """Fit a MELDz model and run its posterior predictive diagnostics."""
+    fit_result = fit_linedet_grid(
+        y,
+        hyperparams,
+        zeta_grid,
+        delta_grid,
+        **fit_kwargs,
+    )
+    diagnostics = posterior_predictive_check(
+        y,
+        hyperparams,
+        fit_result,
+        model=ppc_model,
+        n_draws=n_ppc_draws,
+        seed=ppc_seed,
+        delta_grid=delta_grid,
+        segment_labels=segment_labels,
+        cov_case=fit_kwargs.get("cov_case", 1),
+    )
+    return {"fit": fit_result, "diagnostics": diagnostics}

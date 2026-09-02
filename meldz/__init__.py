@@ -35,6 +35,12 @@ from meldz.io import (
     read_jwst_dat,
     read_redshift_table,
 )
+from meldz.diagnostics import (
+    fit_and_check,
+    posterior_predictive_check,
+    residual_discrepancies,
+    summarize_posterior_predictive,
+)
 from meldz.plotting import (
     plot_fitted_spectrum,
     plot_eta_activation,
@@ -72,6 +78,7 @@ __all__ = [
     "estimate_sigma2",
     "evaluate_param_grid_rows",
     "fit",
+    "fit_and_check",
     "fit_linedet_grid",
     "hpd_grid_multimodal",
     "load_prepared_spectrum",
@@ -89,14 +96,17 @@ __all__ = [
     "plot_spectrum",
     "posterior_odds_sensitivity",
     "posterior_odds_summary",
+    "posterior_predictive_check",
     "posterior_predictive_summary",
     "prepare_grizli_spec1d_batch",
     "prepare_jwst_dat_batch",
     "read_jwst_dat",
     "read_grizli_spec1d",
     "read_redshift_table",
+    "residual_discrepancies",
     "sample_posterior_parameters",
     "sample_posterior_predictive",
     "summarize_param_grid",
+    "summarize_posterior_predictive",
     "truncated_mvn_mean",
 ]

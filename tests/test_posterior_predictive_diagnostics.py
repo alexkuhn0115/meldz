@@ -4,6 +4,8 @@ import numpy as np
 
 import meldz
 from meldz.diagnostics import (
+    fit_and_check,
+    posterior_predictive_check,
     residual_discrepancies,
     sample_model_posterior_predictive,
     summarize_posterior_predictive,
@@ -193,6 +195,83 @@ class PosteriorPredictiveSamplerTest(unittest.TestCase):
 
         for key in ("y_tilde", "m", "alpha", "beta", "zeta", "delta"):
             np.testing.assert_allclose(diagnostic[key], historical[key])
+
+
+class PosteriorPredictiveApiTest(unittest.TestCase):
+    def test_public_package_exports_diagnostic_api(self):
+        self.assertIs(meldz.fit_and_check, fit_and_check)
+        self.assertIs(meldz.posterior_predictive_check, posterior_predictive_check)
+        self.assertIs(meldz.residual_discrepancies, residual_discrepancies)
+        self.assertIs(
+            meldz.summarize_posterior_predictive,
+            summarize_posterior_predictive,
+        )
+
+    def test_selected_model_routes_at_log_nine_without_changing_fit(self):
+        y, hyperparams, fit, delta_grid = PosteriorPredictiveSamplerTest.make_fit()
+        threshold_fit = dict(fit)
+        threshold_fit["log_BF"] = float(np.log(9.0))
+        original_log_bf = threshold_fit["log_BF"]
+
+        alternative = posterior_predictive_check(
+            y,
+            hyperparams,
+            threshold_fit,
+            n_draws=4,
+            seed=31,
+            delta_grid=delta_grid,
+        )
+        below_fit = dict(threshold_fit)
+        below_fit["log_BF"] = float(np.log(9.0) - 1.0e-12)
+        null = posterior_predictive_check(
+            y,
+            hyperparams,
+            below_fit,
+            n_draws=4,
+            seed=31,
+            delta_grid=delta_grid,
+        )
+
+        self.assertEqual(alternative["summary"]["selected_model"], "M1")
+        self.assertEqual(null["summary"]["selected_model"], "M0")
+        self.assertEqual(threshold_fit["log_BF"], original_log_bf)
+
+    def test_explicit_model_override_and_metadata(self):
+        y, hyperparams, fit, delta_grid = PosteriorPredictiveSamplerTest.make_fit()
+
+        result = posterior_predictive_check(
+            y,
+            hyperparams,
+            fit,
+            model="M0",
+            n_draws=5,
+            seed=37,
+            delta_grid=delta_grid,
+            segment_labels=np.array(["one"] * y.size),
+        )
+
+        self.assertEqual(result["summary"]["selected_model"], "M0")
+        self.assertEqual(result["summary"]["n_draws"], 5)
+        self.assertEqual(result["summary"]["seed"], 37)
+        self.assertEqual(len(result["wavelength"]), y.size)
+
+    def test_fit_and_check_returns_both_results(self):
+        y, hyperparams, _fit, delta_grid = PosteriorPredictiveSamplerTest.make_fit()
+
+        result = fit_and_check(
+            y,
+            hyperparams,
+            np.array([0.0, 0.02]),
+            delta_grid,
+            sigma2=0.04,
+            zeta_resolution=0.02,
+            n_jobs=1,
+            n_ppc_draws=4,
+            ppc_seed=41,
+        )
+
+        self.assertIn("log_BF", result["fit"])
+        self.assertEqual(result["diagnostics"]["summary"]["n_draws"], 4)
 
 
 if __name__ == "__main__":
