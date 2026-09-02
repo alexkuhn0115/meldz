@@ -41,6 +41,34 @@ def _longest_true_run(values):
     return int(longest)
 
 
+def _contiguous_block_ids(wavelengths, segment_labels, gap_factor=5.0):
+    """Identify contiguous wavelength blocks without joining repeated labels."""
+    wavelengths = np.asarray(wavelengths, dtype=float)
+    segment_labels = np.asarray(segment_labels)
+    n_cells = wavelengths.size
+    block_ids = np.zeros(n_cells, dtype=int)
+    if n_cells < 2:
+        return block_ids
+
+    spacing = np.diff(wavelengths)
+    positive_spacing = spacing[np.isfinite(spacing) & (spacing > 0.0)]
+    typical_spacing = (
+        float(np.median(positive_spacing)) if positive_spacing.size else np.inf
+    )
+    block = 0
+    for index in range(1, n_cells):
+        label_changed = segment_labels[index] != segment_labels[index - 1]
+        wavelength_gap = (
+            not np.isfinite(spacing[index - 1])
+            or spacing[index - 1] <= 0.0
+            or spacing[index - 1] > float(gap_factor) * typical_spacing
+        )
+        if label_changed or wavelength_gap:
+            block += 1
+        block_ids[index] = block
+    return block_ids
+
+
 def summarize_posterior_predictive(
     y,
     m,
@@ -83,6 +111,7 @@ def summarize_posterior_predictive(
         if wavelengths is None
         else np.asarray(wavelengths, dtype=float)
     )
+    labels_were_supplied = segment_labels is not None
     segment_labels = (
         np.zeros(n_cells, dtype=int)
         if segment_labels is None
@@ -103,13 +132,16 @@ def summarize_posterior_predictive(
     }
     local_ppp = np.mean(np.abs(replicated) >= np.abs(observed), axis=0)
     low = local_ppp <= float(local_threshold)
+    block_ids = _contiguous_block_ids(wavelengths, segment_labels)
     longest = 0
-    for segment in pd.unique(segment_labels):
-        longest = max(longest, _longest_true_run(low[segment_labels == segment]))
+    for block in np.unique(block_ids):
+        longest = max(longest, _longest_true_run(low[block_ids == block]))
+
+    output_segments = segment_labels if labels_were_supplied else block_ids
 
     wavelength = pd.DataFrame(
         {
-            "segment": segment_labels,
+            "segment": output_segments,
             "wavelength": wavelengths,
             "flux": y,
             "predictive_mean": np.mean(y_tilde, axis=0),
@@ -151,6 +183,8 @@ def sample_model_posterior_predictive(
     """Draw replicated spectra under one fitted MELDz model."""
     if model not in {"M0", "M1"}:
         raise ValueError("model must be 'M0' or 'M1'")
+    if int(cov_case) != 1:
+        raise ValueError("posterior predictive diagnostics support only cov_case=1")
     if int(n_draws) < 1:
         raise ValueError("n_draws must be positive")
     y = np.asarray(y, dtype=float)
@@ -359,6 +393,8 @@ def fit_and_check(
     **fit_kwargs,
 ):
     """Fit a MELDz model and run its posterior predictive diagnostics."""
+    if int(fit_kwargs.get("cov_case", 1)) != 1:
+        raise ValueError("posterior predictive diagnostics support only cov_case=1")
     fit_result = fit_linedet_grid(
         y,
         hyperparams,

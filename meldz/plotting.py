@@ -307,8 +307,14 @@ def plot_posterior_predictive(
     return fig, ax
 
 
-def plot_posterior_predictive_diagnostics(summary, axes=None):
+def plot_posterior_predictive_diagnostics(
+    summary,
+    axes=None,
+    local_threshold=0.05,
+):
     """Plot predictive fit, standardized residuals, and local p-values."""
+    if not 0.0 <= float(local_threshold) <= 1.0:
+        raise ValueError("local_threshold must lie in [0, 1]")
     frame = _as_frame(summary)
     required = {
         "segment",
@@ -380,7 +386,12 @@ def plot_posterior_predictive_diagnostics(summary, axes=None):
     axes[1].axhline(0.0, color="0.25", linewidth=0.8)
     axes[1].axhline(2.0, color="0.60", linestyle="--", linewidth=0.8)
     axes[1].axhline(-2.0, color="0.60", linestyle="--", linewidth=0.8)
-    axes[2].axhline(0.05, color="tab:red", linestyle="--", linewidth=0.9)
+    axes[2].axhline(
+        float(local_threshold),
+        color="tab:red",
+        linestyle="--",
+        linewidth=0.9,
+    )
     axes[0].set_ylabel("Flux")
     axes[1].set_ylabel("Std. residual")
     axes[2].set_ylabel("Local PPP")

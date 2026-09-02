@@ -72,6 +72,25 @@ class PosteriorPredictiveSummaryTest(unittest.TestCase):
         self.assertEqual(result["summary"]["longest_low_ppp_run"], 4)
         self.assertFalse(result["summary"]["poor_fit"])
 
+    def test_low_p_run_resets_at_wavelength_gap_without_labels(self):
+        y = np.full(8, 10.0)
+        means = np.zeros((2, 8))
+        replicated = np.zeros((2, 8))
+        wavelengths = np.array([1.00, 1.01, 1.02, 1.03, 1.50, 1.51, 1.52, 1.53])
+
+        result = summarize_posterior_predictive(
+            y,
+            means,
+            replicated,
+            predictive_sd=np.ones(8),
+            wavelengths=wavelengths,
+            local_threshold=0.05,
+            required_run_length=5,
+        )
+
+        self.assertEqual(result["summary"]["longest_low_ppp_run"], 4)
+        self.assertFalse(result["summary"]["poor_fit"])
+
 
 class PosteriorPredictiveSamplerTest(unittest.TestCase):
     @staticmethod
@@ -198,6 +217,20 @@ class PosteriorPredictiveSamplerTest(unittest.TestCase):
         for key in ("y_tilde", "m", "alpha", "beta", "zeta", "delta"):
             np.testing.assert_allclose(diagnostic[key], historical[key])
 
+    def test_diagnostic_sampler_rejects_unsupported_covariance_cases(self):
+        y, hyperparams, fit, _delta_grid = self.make_fit()
+
+        with self.assertRaisesRegex(ValueError, "only cov_case=1"):
+            sample_model_posterior_predictive(
+                y,
+                hyperparams,
+                fit,
+                model="M1",
+                n_draws=4,
+                seed=31,
+                cov_case=2,
+            )
+
 
 class PosteriorPredictiveApiTest(unittest.TestCase):
     def test_public_package_exports_diagnostic_api(self):
@@ -307,6 +340,36 @@ class PosteriorPredictivePlotTest(unittest.TestCase):
         self.assertTrue(
             all(np.ptp(line.get_xdata()) <= 0.21 for line in predictive_lines)
         )
+        import matplotlib.pyplot as plt
+
+        plt.close(figure)
+
+    def test_plot_uses_requested_local_threshold(self):
+        frame = pd.DataFrame(
+            {
+                "segment": ["F115W", "F115W"],
+                "wavelength": [1.0, 1.1],
+                "flux": [0.0, 0.0],
+                "predictive_median": [0.0, 0.0],
+                "predictive_lower": [-0.5, -0.5],
+                "predictive_upper": [0.5, 0.5],
+                "standardized_residual": [0.0, 0.0],
+                "local_ppp": [0.1, 0.3],
+            }
+        )
+
+        figure, axes = plot_posterior_predictive_diagnostics(
+            frame,
+            local_threshold=0.2,
+        )
+
+        threshold_lines = [
+            line
+            for line in axes[2].lines
+            if line.get_color() == "tab:red"
+        ]
+        self.assertEqual(len(threshold_lines), 1)
+        np.testing.assert_allclose(threshold_lines[0].get_ydata(), [0.2, 0.2])
         import matplotlib.pyplot as plt
 
         plt.close(figure)
