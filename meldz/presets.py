@@ -109,22 +109,22 @@ JWST_LINE_PRIORS = pd.DataFrame(
     }
 )
 
-PASSAGE_WEAK_LOCATION = 0.08
-PASSAGE_WEAK_SCALE = 0.04
-PASSAGE_STRONG_LOCATION = 0.2
-PASSAGE_STRONG_SCALE = 0.1
+PASSAGE_WEAK_LOCATION = 0.05
+PASSAGE_WEAK_SCALE = 0.025
+PASSAGE_STRONG_LOCATION = 0.10
+PASSAGE_STRONG_SCALE = 0.05
 PASSAGE_PRIOR_CONFIGURATIONS = {
-    "elicited_primary": {
-        "weak_location": 0.08,
-        "weak_scale": 0.04,
-        "strong_location": 0.20,
-        "strong_scale": 0.10,
-    },
-    "passage_scale_sensitivity": {
+    "passage_calibrated_primary": {
         "weak_location": 0.05,
         "weak_scale": 0.025,
         "strong_location": 0.10,
         "strong_scale": 0.05,
+    },
+    "higher_scale_sensitivity": {
+        "weak_location": 0.08,
+        "weak_scale": 0.04,
+        "strong_location": 0.20,
+        "strong_scale": 0.10,
     },
 }
 PASSAGE_OII_REFERENCE_RATIO = 1.0

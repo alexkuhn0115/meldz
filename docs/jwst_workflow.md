@@ -133,10 +133,13 @@ python3 examples/fit_jwst_spectrum.py \
 ## Defaults
 
 The revision JWST specification is exposed through `meldz.build_jwst_setup`.
-It uses the PASSAGE core line inventory; strong and weak feature-level
-truncated-normal hyperparameters `(0.2, 0.1)` and `(0.08, 0.04)`; a uniform
-redshift grid from `0.001` through `5.029`; and line-width values
-`[1, 1.5, 2, 2.5, 3]`. The originally submitted manuscript specification
+It uses the PASSAGE-informed revision line inventory; strong and weak
+feature-level truncated-normal location/scale hyperparameters `(0.10, 0.05)`
+and `(0.05, 0.025)`; a Beta(3, 3) redshift prior on `(0, 4]`, evaluated on a
+grid from `0.001` through `3.999`; and line-width values `[1, 1.5, 2, 2.5, 3]`.
+The higher-scale feature prior remains available through
+`PASSAGE_PRIOR_CONFIGURATIONS["higher_scale_sensitivity"]`. The originally
+submitted manuscript specification
 remains available explicitly as `meldz.build_legacy_jwst_setup` for parity
 checks and sensitivity analyses.
 

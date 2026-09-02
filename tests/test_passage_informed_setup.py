@@ -71,10 +71,10 @@ class PassageInformedSetupTests(unittest.TestCase):
         }
         halpha = idx[("Halpha", round(0.6564610, 7))]
         hbeta = idx[("Hbeta", round(0.4862683, 7))]
-        self.assertAlmostEqual(hp.a2_vec[halpha], 0.2 * 15 / 17)
-        self.assertAlmostEqual(hp.b2_vec[halpha], 0.1 * 15 / 17)
-        self.assertAlmostEqual(hp.a2_vec[hbeta], 0.08)
-        self.assertAlmostEqual(hp.b2_vec[hbeta], 0.04)
+        self.assertAlmostEqual(hp.a2_vec[halpha], 0.10 * 15 / 17)
+        self.assertAlmostEqual(hp.b2_vec[halpha], 0.05 * 15 / 17)
+        self.assertAlmostEqual(hp.a2_vec[hbeta], 0.05)
+        self.assertAlmostEqual(hp.b2_vec[hbeta], 0.025)
 
     def test_legacy_setup_reproduces_pre_revision_specification(self):
         hp = meldz.build_legacy_jwst_setup(self.data).hyperparams
@@ -91,26 +91,26 @@ class PassageInformedSetupTests(unittest.TestCase):
         o3_blue = idx[("OIII", round(0.4960295, 7))]
         o3_red = idx[("OIII", round(0.5008240, 7))]
         halpha = idx[("Halpha", round(0.6564610, 7))]
-        self.assertAlmostEqual(hp.a2_vec[o3_red], 0.15)
-        self.assertAlmostEqual(hp.b2_vec[o3_red], 0.075)
-        self.assertAlmostEqual(hp.a2_vec[o3_blue], 0.05)
-        self.assertAlmostEqual(hp.b2_vec[o3_blue], 0.025)
+        self.assertAlmostEqual(hp.a2_vec[o3_red], 0.075)
+        self.assertAlmostEqual(hp.b2_vec[o3_red], 0.0375)
+        self.assertAlmostEqual(hp.a2_vec[o3_blue], 0.025)
+        self.assertAlmostEqual(hp.b2_vec[o3_blue], 0.0125)
 
         nii_blue = idx[("NII", round(0.6549850, 7))]
         nii_red = idx[("NII", round(0.6585280, 7))]
         np.testing.assert_allclose(
             hp.a2_vec[[halpha, nii_blue, nii_red]],
-            0.2 * np.array([15 / 17, 1 / 34, 3 / 34]),
+            0.1 * np.array([15 / 17, 1 / 34, 3 / 34]),
         )
         np.testing.assert_allclose(
             hp.b2_vec[[halpha, nii_blue, nii_red]],
-            0.1 * np.array([15 / 17, 1 / 34, 3 / 34]),
+            0.05 * np.array([15 / 17, 1 / 34, 3 / 34]),
         )
 
         for name in ("Hbeta", "PaBeta", "PaAlpha"):
             line_index = hp.lines.index(name)
-            self.assertAlmostEqual(hp.a2_vec[line_index], 0.08)
-            self.assertAlmostEqual(hp.b2_vec[line_index], 0.04)
+            self.assertAlmostEqual(hp.a2_vec[line_index], 0.05)
+            self.assertAlmostEqual(hp.b2_vec[line_index], 0.025)
 
     def test_passage_setup_calibrates_priors_by_total_feature(self):
         hp = meldz.build_jwst_setup(
@@ -239,7 +239,7 @@ class PassageInformedSetupTests(unittest.TestCase):
         self.assertAlmostEqual(hp.b2_vec[halpha], 0.1)
         self.assertAlmostEqual(hp.b2_vec[o3_red], 0.075)
         self.assertAlmostEqual(hp.b2_vec[o3_blue], 0.025)
-        self.assertAlmostEqual(hp.a2_vec[halpha], 0.2)
+        self.assertAlmostEqual(hp.a2_vec[halpha], 0.1)
 
     def test_passage_setup_accepts_scale_consistent_diffuse_prior(self):
         hp = meldz.build_jwst_setup(
@@ -271,24 +271,24 @@ class PassageInformedSetupTests(unittest.TestCase):
         halpha = idx[("Halpha", round(0.6564610, 7))]
         self.assertAlmostEqual(hp.a2_vec[oii_blue], 0.02)
         self.assertAlmostEqual(hp.b2_vec[oii_blue], 0.02 / np.sqrt(2.0))
-        self.assertAlmostEqual(hp.a2_vec[halpha], 0.2)
+        self.assertAlmostEqual(hp.a2_vec[halpha], 0.1)
         self.assertAlmostEqual(hp.b2_vec[halpha], 0.1)
 
     def test_named_prior_configurations_match_the_frozen_pair(self):
         self.assertEqual(
             PASSAGE_PRIOR_CONFIGURATIONS,
             {
-                "elicited_primary": {
-                    "weak_location": 0.08,
-                    "weak_scale": 0.04,
-                    "strong_location": 0.20,
-                    "strong_scale": 0.10,
-                },
-                "passage_scale_sensitivity": {
+                "passage_calibrated_primary": {
                     "weak_location": 0.05,
                     "weak_scale": 0.025,
                     "strong_location": 0.10,
                     "strong_scale": 0.05,
+                },
+                "higher_scale_sensitivity": {
+                    "weak_location": 0.08,
+                    "weak_scale": 0.04,
+                    "strong_location": 0.20,
+                    "strong_scale": 0.10,
                 },
             },
         )
@@ -330,8 +330,8 @@ class PassageInformedSetupTests(unittest.TestCase):
 
         for name in ("NeIII", "Hdelta", "PaGamma"):
             index = expanded.lines.index(name)
-            self.assertAlmostEqual(expanded.a2_vec[index], 0.08)
-            self.assertAlmostEqual(expanded.b2_vec[index], 0.04)
+            self.assertAlmostEqual(expanded.a2_vec[index], 0.05)
+            self.assertAlmostEqual(expanded.b2_vec[index], 0.025)
             self.assertEqual(expanded.eta_fac[index], 0.0)
 
     def test_feature_level_setup_has_finite_one_point_marginal_likelihood(self):
