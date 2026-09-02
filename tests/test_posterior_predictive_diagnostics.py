@@ -1,6 +1,7 @@
 import unittest
 
 import numpy as np
+import pandas as pd
 
 import meldz
 from meldz.diagnostics import (
@@ -11,6 +12,7 @@ from meldz.diagnostics import (
     summarize_posterior_predictive,
 )
 from meldz.model import normal_pdf
+from meldz.plotting import plot_posterior_predictive_diagnostics
 
 
 class ResidualDiscrepancyTest(unittest.TestCase):
@@ -206,6 +208,10 @@ class PosteriorPredictiveApiTest(unittest.TestCase):
             meldz.summarize_posterior_predictive,
             summarize_posterior_predictive,
         )
+        self.assertIs(
+            meldz.plot_posterior_predictive_diagnostics,
+            plot_posterior_predictive_diagnostics,
+        )
 
     def test_selected_model_routes_at_log_nine_without_changing_fit(self):
         y, hyperparams, fit, delta_grid = PosteriorPredictiveSamplerTest.make_fit()
@@ -272,6 +278,38 @@ class PosteriorPredictiveApiTest(unittest.TestCase):
 
         self.assertIn("log_BF", result["fit"])
         self.assertEqual(result["diagnostics"]["summary"]["n_draws"], 4)
+
+
+class PosteriorPredictivePlotTest(unittest.TestCase):
+    def test_plot_uses_three_panels_and_does_not_bridge_segments(self):
+        frame = pd.DataFrame(
+            {
+                "segment": ["F115W"] * 3 + ["F150W"] * 3,
+                "wavelength": [1.0, 1.1, 1.2, 1.5, 1.6, 1.7],
+                "flux": [0.0, 1.0, 0.0, 0.0, -1.0, 0.0],
+                "predictive_median": [0.1, 0.8, 0.1, -0.1, -0.8, -0.1],
+                "predictive_lower": [-0.5] * 6,
+                "predictive_upper": [0.5] * 6,
+                "standardized_residual": [0.2, 0.4, -0.2, 0.1, -0.3, 0.2],
+                "local_ppp": [0.5, 0.2, 0.7, 0.4, 0.03, 0.6],
+            }
+        )
+
+        figure, axes = plot_posterior_predictive_diagnostics(frame)
+
+        self.assertEqual(len(axes), 3)
+        predictive_lines = [
+            line
+            for line in axes[0].lines
+            if line.get_label() == "predictive median"
+        ]
+        self.assertEqual(len(predictive_lines), 2)
+        self.assertTrue(
+            all(np.ptp(line.get_xdata()) <= 0.21 for line in predictive_lines)
+        )
+        import matplotlib.pyplot as plt
+
+        plt.close(figure)
 
 
 if __name__ == "__main__":

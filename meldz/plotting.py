@@ -307,6 +307,91 @@ def plot_posterior_predictive(
     return fig, ax
 
 
+def plot_posterior_predictive_diagnostics(summary, axes=None):
+    """Plot predictive fit, standardized residuals, and local p-values."""
+    frame = _as_frame(summary)
+    required = {
+        "segment",
+        "wavelength",
+        "flux",
+        "predictive_median",
+        "predictive_lower",
+        "predictive_upper",
+        "standardized_residual",
+        "local_ppp",
+    }
+    missing = required.difference(frame.columns)
+    if missing:
+        raise ValueError(f"diagnostic summary is missing columns: {sorted(missing)}")
+    frame = frame.sort_values(["segment", "wavelength"], kind="stable")
+    plt = _get_pyplot()
+    if axes is None:
+        fig, axes = plt.subplots(
+            3,
+            1,
+            figsize=(8.0, 7.0),
+            sharex=True,
+            gridspec_kw={"height_ratios": (2.0, 1.0, 1.0)},
+        )
+    else:
+        axes = np.asarray(axes, dtype=object).ravel()
+        if axes.size != 3:
+            raise ValueError("axes must contain exactly three matplotlib axes")
+        fig = axes[0].figure
+
+    for _segment, group in frame.groupby("segment", sort=False):
+        wavelength = group["wavelength"].to_numpy(float)
+        axes[0].fill_between(
+            wavelength,
+            group["predictive_lower"].to_numpy(float),
+            group["predictive_upper"].to_numpy(float),
+            color="0.72",
+            alpha=0.35,
+            linewidth=0.0,
+        )
+        axes[0].plot(
+            wavelength,
+            group["predictive_median"].to_numpy(float),
+            color="tab:blue",
+            linewidth=1.4,
+            label="predictive median",
+        )
+        axes[0].scatter(
+            wavelength,
+            group["flux"].to_numpy(float),
+            color="black",
+            s=11,
+            alpha=0.6,
+            zorder=3,
+        )
+        axes[1].plot(
+            wavelength,
+            group["standardized_residual"].to_numpy(float),
+            color="tab:green",
+            linewidth=1.1,
+        )
+        axes[2].plot(
+            wavelength,
+            group["local_ppp"].to_numpy(float),
+            color="tab:purple",
+            linewidth=1.1,
+        )
+
+    axes[1].axhline(0.0, color="0.25", linewidth=0.8)
+    axes[1].axhline(2.0, color="0.60", linestyle="--", linewidth=0.8)
+    axes[1].axhline(-2.0, color="0.60", linestyle="--", linewidth=0.8)
+    axes[2].axhline(0.05, color="tab:red", linestyle="--", linewidth=0.9)
+    axes[0].set_ylabel("Flux")
+    axes[1].set_ylabel("Std. residual")
+    axes[2].set_ylabel("Local PPP")
+    axes[2].set_xlabel("Observed wavelength (um)")
+    axes[2].set_ylim(-0.02, 1.02)
+    for ax in axes:
+        ax.grid(True, which="major", color="#e6e6e6", linewidth=0.8)
+    fig.tight_layout()
+    return fig, axes
+
+
 def _top_zeta_modes(zeta_posterior, n_modes):
     frame = _as_frame(zeta_posterior).sort_values("zeta").reset_index(drop=True)
     zeta = frame["zeta"].to_numpy(float)

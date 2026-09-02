@@ -220,6 +220,50 @@ predictive = meldz.posterior_predictive_summary(data, draws)
 fig, ax = meldz.plot_posterior_predictive(predictive)
 ```
 
+The goodness-of-fit interface adds global and wavelength-local diagnostics to
+these predictive draws. It checks the alternative model when
+`log_BF >= log(9)` and the null model otherwise:
+
+```python
+diagnostics = meldz.posterior_predictive_check(
+    y,
+    setup.hyperparams,
+    result,
+    n_draws=1000,
+    seed=20260901,
+    delta_grid=setup.delta_grid,
+    segment_labels=data["filter"].to_numpy(),
+)
+fig, axes = meldz.plot_posterior_predictive_diagnostics(
+    diagnostics["wavelength"]
+)
+```
+
+For a new spectrum, fitting and checking can be requested together:
+
+```python
+checked = meldz.fit_and_check(
+    y,
+    setup.hyperparams,
+    setup.zeta_grid,
+    setup.delta_grid,
+    n_ppc_draws=1000,
+    ppc_seed=20260901,
+    segment_labels=data["filter"].to_numpy(),
+)
+result = checked["fit"]
+diagnostics = checked["diagnostics"]
+```
+
+For standardized residual vector `r`, the global discrepancies are the mean
+squared residual, `max(abs(r))`, and `median(abs(r))`. The latter is named
+`MAD` in the manuscript definition and is not recentered by the sample median.
+The local posterior predictive p-values are two-sided. A diagnostic `poor_fit`
+flag is set when five cells in one observed filter interval have local p-values
+at most 0.05; a run cannot cross a wavelength gap. This flag accompanies the
+fit for model assessment and never changes the Bayes factor or emission-line
+detection decision.
+
 For a compact view of multimodal redshift support and the corresponding line
 configurations:
 
