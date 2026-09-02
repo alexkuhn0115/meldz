@@ -5,6 +5,17 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from meldz.model import (
+    compute_alt_loge_point,
+    compute_background_posterior,
+    compute_null_model,
+    covariance_diag,
+    estimate_delta_at_zeta,
+    make_alt_context,
+    sample_posterior_predictive,
+    sample_truncated_mvn_linear,
+)
+
 
 def residual_discrepancies(residuals):
     """Compute the manuscript discrepancy statistics for residual draws."""
@@ -122,4 +133,156 @@ def summarize_posterior_predictive(
             "required_run_length": int(required_run_length),
         },
         "wavelength": wavelength,
+    }
+
+
+def sample_model_posterior_predictive(
+    y,
+    hyperparams,
+    fit_result,
+    *,
+    model,
+    n_draws=1000,
+    seed=1,
+    delta_grid=None,
+    cov_case=1,
+):
+    """Draw replicated spectra under one fitted MELDz model."""
+    if model not in {"M0", "M1"}:
+        raise ValueError("model must be 'M0' or 'M1'")
+    if int(n_draws) < 1:
+        raise ValueError("n_draws must be positive")
+    y = np.asarray(y, dtype=float)
+    sigma2 = float(fit_result["sigma2"])
+    predictive_sd = np.sqrt(covariance_diag(hyperparams, sigma2, cov_case))
+    if model == "M1" and "param_grid" in fit_result:
+        sampled = sample_posterior_predictive(
+            y,
+            hyperparams,
+            fit_result,
+            n=int(n_draws),
+            seed=seed,
+        )
+        return {
+            "model": model,
+            "predictive_sd": predictive_sd,
+            **sampled,
+        }
+
+    rng = np.random.default_rng(seed)
+    null_model = compute_null_model(
+        y,
+        hyperparams,
+        sigma2=sigma2,
+        cov_case=cov_case,
+    )
+    background = compute_background_posterior(hyperparams, null_model)
+    alpha = rng.normal(
+        loc=background["alpha_hat"],
+        scale=np.sqrt(background["alpha_var"]),
+        size=int(n_draws),
+    )
+    beta = rng.multivariate_normal(
+        background["beta_hat"],
+        background["beta_var"],
+        size=int(n_draws),
+    )
+    means = alpha[:, None] + beta @ null_model["X_perp"].T
+    if model == "M0":
+        y_tilde = means + rng.normal(scale=predictive_sd, size=means.shape)
+        return {
+            "model": model,
+            "y_tilde": y_tilde,
+            "m": means,
+            "predictive_sd": predictive_sd,
+            "alpha": alpha,
+            "beta": beta,
+            "eta": None,
+            "zeta": None,
+            "delta": None,
+        }
+
+    if delta_grid is None:
+        raise ValueError("delta_grid is required when param_grid is unavailable")
+    delta_grid = np.asarray(delta_grid, dtype=float)
+    if delta_grid.ndim != 1 or delta_grid.size == 0:
+        raise ValueError("delta_grid must be a nonempty vector")
+    posterior = fit_result.get("zeta_posterior")
+    if not isinstance(posterior, pd.DataFrame):
+        raise ValueError("fit_result must contain a zeta_posterior DataFrame")
+    if not {"zeta", "post_weight"}.issubset(posterior.columns):
+        raise ValueError("zeta_posterior must contain zeta and post_weight")
+    zeta_values = posterior["zeta"].to_numpy(float)
+    zeta_weights = posterior["post_weight"].to_numpy(float)
+    if (
+        not np.isfinite(zeta_values).all()
+        or not np.isfinite(zeta_weights).all()
+        or np.any(zeta_weights < 0.0)
+        or np.sum(zeta_weights) <= 0.0
+    ):
+        raise ValueError("zeta posterior values and weights must be finite and valid")
+    zeta_weights = zeta_weights / np.sum(zeta_weights)
+    sampled_zeta = rng.choice(
+        zeta_values,
+        size=int(n_draws),
+        replace=True,
+        p=zeta_weights,
+    )
+    sampled_delta = np.empty(int(n_draws), dtype=float)
+    for zeta in np.unique(sampled_zeta):
+        indices = np.where(sampled_zeta == zeta)[0]
+        delta_summary = estimate_delta_at_zeta(
+            y,
+            hyperparams,
+            zeta=float(zeta),
+            delta_grid=delta_grid,
+            null_model=null_model,
+            sigma2=sigma2,
+        )
+        sampled_delta[indices] = rng.choice(
+            delta_grid,
+            size=len(indices),
+            replace=True,
+            p=delta_summary["delta_weights"],
+        )
+
+    alt_context = make_alt_context(y, hyperparams, null_model, sigma2)
+    eta = [None] * int(n_draws)
+    signal_means = np.empty_like(means)
+    sampled_grid = pd.DataFrame({"zeta": sampled_zeta, "delta": sampled_delta})
+    grouped = sampled_grid.groupby(["zeta", "delta"], sort=False).indices
+    for (zeta, delta), indices in grouped.items():
+        alt = compute_alt_loge_point(
+            y,
+            hyperparams,
+            zeta=float(zeta),
+            delta=float(delta),
+            null_model=null_model,
+            sigma2=sigma2,
+            alt_context=alt_context,
+        )
+        curr_eta = sample_truncated_mvn_linear(
+            rng,
+            alt["mean_post"],
+            alt["Sigma_post"],
+            alt["D"],
+            alt["d"],
+            n=len(indices),
+        )
+        for local_index, draw_index in enumerate(indices):
+            eta[draw_index] = curr_eta[local_index]
+            signal_means[draw_index] = alt["W"] @ curr_eta[local_index]
+
+    means = means + signal_means
+    y_tilde = means + rng.normal(scale=predictive_sd, size=means.shape)
+    return {
+        "model": model,
+        "y_tilde": y_tilde,
+        "m": means,
+        "predictive_sd": predictive_sd,
+        "alpha": alpha,
+        "beta": beta,
+        "eta": eta,
+        "zeta": sampled_zeta,
+        "delta": sampled_delta,
     }
