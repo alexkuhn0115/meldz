@@ -273,6 +273,8 @@ class PosteriorPredictiveApiTest(unittest.TestCase):
 
         self.assertEqual(alternative["summary"]["selected_model"], "M1")
         self.assertEqual(null["summary"]["selected_model"], "M0")
+        self.assertGreaterEqual(alternative["summary"]["eta_effective_draws"], 4)
+        self.assertEqual(null["summary"]["eta_effective_draws"], 4.0)
         self.assertEqual(threshold_fit["log_BF"], original_log_bf)
 
     def test_explicit_model_override_and_metadata(self):

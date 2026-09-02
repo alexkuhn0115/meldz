@@ -8,7 +8,7 @@ from patsy import dmatrix
 from scipy.linalg import cho_factor, cho_solve
 from scipy.optimize import minimize
 from scipy.special import expit, logsumexp
-from scipy.stats import beta, multivariate_normal, norm
+from scipy.stats import beta, multivariate_normal, norm, truncnorm as scipy_truncnorm
 
 
 R_MVN_CDF_OPTIONS = {"maxpts": 25000, "abseps": 1.0e-3, "releps": 0.0}
@@ -1400,6 +1400,113 @@ def fit_linedet_grid(
     }
 
 
+def _sample_truncated_mvn_gibbs(
+    rng,
+    mean,
+    cov,
+    D,
+    d,
+    n,
+    *,
+    initial,
+):
+    """Continue a stationary linearly truncated MVN by coordinate Gibbs."""
+    precision = np.linalg.inv(cov)
+    n_dim = mean.size
+    state = np.asarray(initial, dtype=float).copy()
+    if np.any(D @ state < d - 1.0e-10):
+        raise ValueError("initial truncated MVN state is infeasible")
+
+    samples = np.empty((int(n), n_dim), dtype=float)
+    for sweep in range(int(n)):
+        for coordinate in range(n_dim):
+            precision_jj = float(precision[coordinate, coordinate])
+            centered = state - mean
+            conditional_mean = float(
+                mean[coordinate]
+                - (
+                    precision[coordinate] @ centered
+                    - precision_jj * centered[coordinate]
+                )
+                / precision_jj
+            )
+            conditional_sd = np.sqrt(1.0 / precision_jj)
+            coefficient = D[:, coordinate]
+            remainder = D @ state - coefficient * state[coordinate]
+            rhs = d - remainder
+            positive = coefficient > 1.0e-14
+            negative = coefficient < -1.0e-14
+            lower = (
+                float(np.max(rhs[positive] / coefficient[positive]))
+                if np.any(positive)
+                else -np.inf
+            )
+            upper = (
+                float(np.min(rhs[negative] / coefficient[negative]))
+                if np.any(negative)
+                else np.inf
+            )
+            if lower > upper + 1.0e-12:
+                raise RuntimeError("truncated MVN Gibbs bounds are infeasible")
+            lower_standard = (lower - conditional_mean) / conditional_sd
+            upper_standard = (upper - conditional_mean) / conditional_sd
+            state[coordinate] = scipy_truncnorm.rvs(
+                lower_standard,
+                upper_standard,
+                loc=conditional_mean,
+                scale=conditional_sd,
+                random_state=rng,
+            )
+
+        if np.any(D @ state < d - 1.0e-9):
+            raise RuntimeError("truncated MVN Gibbs sampler produced an invalid draw")
+        samples[sweep] = state
+    return samples
+
+
+def _gibbs_effective_sample_size(samples):
+    """Return the minimum coordinate-wise nonoverlapping batch-means ESS."""
+    samples = np.asarray(samples, dtype=float)
+    if samples.ndim != 2 or samples.shape[0] < 4:
+        return np.nan
+
+    n_draws, n_dim = samples.shape
+    batch_size = max(1, int(np.floor(np.sqrt(n_draws))))
+    n_batches = n_draws // batch_size
+    used = n_batches * batch_size
+    batch_means = samples[:used].reshape(n_batches, batch_size, n_dim).mean(axis=1)
+    marginal_variance = np.var(samples, axis=0, ddof=1)
+    long_run_variance = batch_size * np.var(batch_means, axis=0, ddof=1)
+    ess = np.empty(n_dim, dtype=float)
+    for coordinate in range(n_dim):
+        if marginal_variance[coordinate] == 0.0:
+            ess[coordinate] = float(n_draws)
+        elif long_run_variance[coordinate] > 0.0:
+            ess[coordinate] = (
+                n_draws
+                * marginal_variance[coordinate]
+                / long_run_variance[coordinate]
+            )
+        else:
+            ess[coordinate] = np.nan
+    return float(np.nanmin(ess))
+
+
+def _require_total_effective_draws(sampling_summaries, requested):
+    """Require rejection counts plus Gibbs ESS to meet the draw request."""
+    effective_draws = float(
+        sum(summary["effective_draws"] for summary in sampling_summaries)
+    )
+    requested = int(requested)
+    if not np.isfinite(effective_draws) or effective_draws < requested:
+        raise RuntimeError(
+            "truncated MVN sampling supplied an estimated effective sample "
+            f"size of {effective_draws:.1f}, below the requested {requested}; "
+            "posterior predictive diagnostics are unavailable"
+        )
+    return effective_draws
+
+
 def sample_truncated_mvn_linear(
     rng,
     mean,
@@ -1409,6 +1516,7 @@ def sample_truncated_mvn_linear(
     n,
     batch_size=256,
     max_draws=200000,
+    return_sampling_summary=False,
 ):
     mean = np.asarray(mean, dtype=float)
     cov = np.asarray(cov, dtype=float)
@@ -1423,11 +1531,46 @@ def sample_truncated_mvn_linear(
         keep = np.all((D @ proposal.T).T >= d, axis=1)
         if np.any(keep):
             samples.extend(proposal[keep])
-    if len(samples) < n:
+    if len(samples) >= n:
+        result = np.asarray(samples[:n])
+        sampling_summary = {
+            "n_rejection": int(n),
+            "n_gibbs": 0,
+            "gibbs_min_ess": 0.0,
+            "effective_draws": float(n),
+        }
+        return (result, sampling_summary) if return_sampling_summary else result
+
+    accepted = np.asarray(samples, dtype=float)
+    remaining = int(n) - len(samples)
+    if not len(accepted):
         raise RuntimeError(
-            f"truncated MVN rejection sampler accepted {len(samples)} of {n} samples"
+            "truncated MVN rejection sampler could not provide a stationary "
+            "starting draw for Gibbs sampling"
         )
-    return np.asarray(samples[:n])
+    fallback = _sample_truncated_mvn_gibbs(
+        rng,
+        mean,
+        cov,
+        D,
+        d,
+        remaining,
+        initial=accepted[-1],
+    )
+    gibbs_min_ess = _gibbs_effective_sample_size(fallback)
+    if not np.isfinite(gibbs_min_ess):
+        raise RuntimeError(
+            "truncated MVN Gibbs completion produced too few draws to estimate "
+            "effective sample size"
+        )
+    result = np.vstack([accepted, fallback])
+    sampling_summary = {
+        "n_rejection": int(len(accepted)),
+        "n_gibbs": int(len(fallback)),
+        "gibbs_min_ess": float(gibbs_min_ess),
+        "effective_draws": float(len(accepted) + gibbs_min_ess),
+    }
+    return (result, sampling_summary) if return_sampling_summary else result
 
 
 def _eta_column_names(labels):
@@ -1484,6 +1627,7 @@ def sample_posterior_parameters(
         draws[col] = inactive_value
 
     alt_context = make_alt_context(y, hyperparams, null_model, sigma2)
+    eta_sampling = []
     grouped = sampled_grid.groupby(["zeta", "delta"], sort=False).indices
     for (zeta, delta), indices in grouped.items():
         zeta = float(zeta)
@@ -1497,13 +1641,22 @@ def sample_posterior_parameters(
             sigma2=sigma2,
             alt_context=alt_context,
         )
-        curr_eta = sample_truncated_mvn_linear(
+        curr_eta, sampling_summary = sample_truncated_mvn_linear(
             rng,
             alt["mean_post"],
             alt["Sigma_post"],
             alt["D"],
             alt["d"],
             n=len(indices),
+            return_sampling_summary=True,
+        )
+        eta_sampling.append(
+            {
+                "zeta": zeta,
+                "delta": delta,
+                "n_requested": int(len(indices)),
+                **sampling_summary,
+            }
         )
         active_obj = get_active(hyperparams.lambdas, np.array([zeta]), hyperparams)
         active = active_obj["active"].ravel().astype(bool)
@@ -1531,6 +1684,7 @@ def sample_posterior_parameters(
                         * draws.loc[indices, source_col].to_numpy(float)
                     )
 
+    _require_total_effective_draws(eta_sampling, n)
     return draws
 
 
@@ -1561,6 +1715,7 @@ def sample_posterior_predictive(y, hyperparams, fit_result, n=5000, seed=1):
     alt_context = make_alt_context(y, hyperparams, null_model, sigma2)
     eta_sample = [None] * n
     W_list = [None] * n
+    eta_sampling = []
     grouped = sampled_grid.groupby(["zeta", "delta"], sort=False).indices
     for (zeta, delta), indices in grouped.items():
         alt = compute_alt_loge_point(
@@ -1572,18 +1727,28 @@ def sample_posterior_predictive(y, hyperparams, fit_result, n=5000, seed=1):
             sigma2=sigma2,
             alt_context=alt_context,
         )
-        curr_eta = sample_truncated_mvn_linear(
+        curr_eta, sampling_summary = sample_truncated_mvn_linear(
             rng,
             alt["mean_post"],
             alt["Sigma_post"],
             alt["D"],
             alt["d"],
             n=len(indices),
+            return_sampling_summary=True,
+        )
+        eta_sampling.append(
+            {
+                "zeta": float(zeta),
+                "delta": float(delta),
+                "n_requested": int(len(indices)),
+                **sampling_summary,
+            }
         )
         for local_i, draw_i in enumerate(indices):
             eta_sample[draw_i] = curr_eta[local_i]
             W_list[draw_i] = alt["W"]
 
+    effective_draws = _require_total_effective_draws(eta_sampling, n)
     X = null_model["X_perp"]
     m = np.empty((n, y.size))
     for i in range(n):
@@ -1598,6 +1763,8 @@ def sample_posterior_predictive(y, hyperparams, fit_result, n=5000, seed=1):
         "eta": eta_sample,
         "zeta": sampled_grid["zeta"].to_numpy(float),
         "delta": sampled_grid["delta"].to_numpy(float),
+        "eta_sampling": eta_sampling,
+        "eta_effective_draws": effective_draws,
     }
 
 

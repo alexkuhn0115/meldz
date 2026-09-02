@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 
 from meldz.model import (
+    _require_total_effective_draws,
     compute_alt_loge_point,
     compute_background_posterior,
     compute_null_model,
@@ -283,6 +284,7 @@ def sample_model_posterior_predictive(
 
     alt_context = make_alt_context(y, hyperparams, null_model, sigma2)
     eta = [None] * int(n_draws)
+    eta_sampling = []
     signal_means = np.empty_like(means)
     sampled_grid = pd.DataFrame({"zeta": sampled_zeta, "delta": sampled_delta})
     grouped = sampled_grid.groupby(["zeta", "delta"], sort=False).indices
@@ -296,18 +298,28 @@ def sample_model_posterior_predictive(
             sigma2=sigma2,
             alt_context=alt_context,
         )
-        curr_eta = sample_truncated_mvn_linear(
+        curr_eta, sampling_summary = sample_truncated_mvn_linear(
             rng,
             alt["mean_post"],
             alt["Sigma_post"],
             alt["D"],
             alt["d"],
             n=len(indices),
+            return_sampling_summary=True,
+        )
+        eta_sampling.append(
+            {
+                "zeta": float(zeta),
+                "delta": float(delta),
+                "n_requested": int(len(indices)),
+                **sampling_summary,
+            }
         )
         for local_index, draw_index in enumerate(indices):
             eta[draw_index] = curr_eta[local_index]
             signal_means[draw_index] = alt["W"] @ curr_eta[local_index]
 
+    effective_draws = _require_total_effective_draws(eta_sampling, n_draws)
     means = means + signal_means
     y_tilde = means + rng.normal(scale=predictive_sd, size=means.shape)
     return {
@@ -320,6 +332,8 @@ def sample_model_posterior_predictive(
         "eta": eta,
         "zeta": sampled_zeta,
         "delta": sampled_delta,
+        "eta_sampling": eta_sampling,
+        "eta_effective_draws": effective_draws,
     }
 
 
@@ -371,6 +385,9 @@ def posterior_predictive_check(
             "selected_model": selected_model,
             "seed": int(seed),
             "n_draws": int(n_draws),
+            "eta_effective_draws": float(
+                sampled.get("eta_effective_draws", n_draws)
+            ),
         }
     )
     return {
