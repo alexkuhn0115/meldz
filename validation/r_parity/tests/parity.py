@@ -99,6 +99,7 @@ class StructuralParityTests(unittest.TestCase):
             "estimate_sigma2",
             "evaluate_param_grid_rows",
             "fit",
+            "fit_and_check",
             "fit_linedet_grid",
             "hpd_grid_multimodal",
             "load_prepared_spectrum",
@@ -111,20 +112,24 @@ class StructuralParityTests(unittest.TestCase):
             "plot_posterior_corner",
             "plot_posterior_odds_sensitivity",
             "plot_posterior_predictive",
+            "plot_posterior_predictive_diagnostics",
             "plot_redshift_posterior",
             "plot_redshift_eta_summary",
             "plot_spectrum",
             "posterior_odds_sensitivity",
             "posterior_odds_summary",
+            "posterior_predictive_check",
             "posterior_predictive_summary",
             "prepare_grizli_spec1d_batch",
             "prepare_jwst_dat_batch",
             "read_jwst_dat",
             "read_grizli_spec1d",
             "read_redshift_table",
+            "residual_discrepancies",
             "sample_posterior_parameters",
             "sample_posterior_predictive",
             "summarize_param_grid",
+            "summarize_posterior_predictive",
             "truncated_mvn_mean",
         ]
         self.assertEqual(meldz.__all__, expected)
@@ -272,9 +277,9 @@ class StructuralParityTests(unittest.TestCase):
                     places=8,
                 )
 
-    def test_sigma2_estimate_uses_corrected_gls_weighting(self):
+    def test_sigma2_estimate_uses_corrected_multistart_gls_profile(self):
         corrected_sigma2 = {
-            "spec_00004": 0.5683456866191019,
+            "spec_00004": 0.2823667407554442,
             "spec_00033": 0.831449982096346,
             "spec_02263": 1.2365446893223029,
         }
