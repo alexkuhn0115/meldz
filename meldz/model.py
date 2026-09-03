@@ -20,6 +20,10 @@ SUBMITTED_MINIMUM_RATIO_CONSTRAINTS = (
     (("Hgamma", 0.4341684), ("Hbeta", 0.4862683), 2.173913),
     (("Hbeta", 0.4862683), ("Halpha", 0.6564610), 2.86),
 )
+SIGMA2_ZETA_START_SPACING = 0.25
+SIGMA2_DELTA_START = 2.0
+SIGMA2_PRIMARY_OPTIMIZER = "L-BFGS-B"
+SIGMA2_FALLBACK_OPTIMIZER = "Powell"
 
 
 def _validate_prior_prob_alt(prior_prob_alt):
@@ -572,12 +576,20 @@ def compute_background_posterior(hyperparams, null_model):
     }
 
 
-def estimate_sigma2(y, hyperparams, cov_case=1, sigma2_lower_bound=0.0):
+def estimate_sigma2(
+    y,
+    hyperparams,
+    cov_case=1,
+    sigma2_lower_bound=0.0,
+    return_diagnostics=False,
+):
     """Profile the noise scale, optionally subject to a nonnegative floor."""
     sigma2_lower_bound = float(sigma2_lower_bound)
     if not np.isfinite(sigma2_lower_bound) or sigma2_lower_bound < 0.0:
         raise ValueError("sigma2_lower_bound must be finite and nonnegative")
     if cov_case == 4:
+        if return_diagnostics:
+            return 1.0, {"method": "fixed", "n_starts": 0}
         return 1.0
 
     y = np.asarray(y, dtype=float)
@@ -632,13 +644,72 @@ def estimate_sigma2(y, hyperparams, cov_case=1, sigma2_lower_bound=0.0):
         except (ValueError, np.linalg.LinAlgError, FloatingPointError):
             return 1.0e12
 
-    result = minimize(
-        neg_log_lik,
-        x0=np.array([max(1.0, sigma2_lower_bound), 2.0, 2.0]),
-        method="L-BFGS-B",
-        bounds=[(sigma2_lower_bound, None), (0.0, 4.0), (1.0, 3.0)],
+    zeta_lower = float(hyperparams.zmin)
+    zeta_upper = float(hyperparams.zmax)
+    bounds = [
+        (sigma2_lower_bound, None),
+        (zeta_lower, zeta_upper),
+        (1.0, 3.0),
+    ]
+    zeta_starts = np.arange(
+        zeta_lower + SIGMA2_ZETA_START_SPACING,
+        zeta_upper,
+        SIGMA2_ZETA_START_SPACING,
     )
-    return float(result.x[0])
+    if zeta_starts.size == 0:
+        zeta_starts = np.array([0.5 * (zeta_lower + zeta_upper)])
+
+    def optimize_from_starts(method):
+        candidates = []
+        for start_zeta in zeta_starts:
+            initial = np.array(
+                [
+                    max(1.0, sigma2_lower_bound),
+                    start_zeta,
+                    SIGMA2_DELTA_START,
+                ]
+            )
+            candidate = minimize(
+                neg_log_lik,
+                x0=initial,
+                method=method,
+                bounds=bounds,
+            )
+            if (
+                candidate.success
+                and np.isfinite(candidate.fun)
+                and float(candidate.fun) < 1.0e12
+                and np.isfinite(candidate.x).all()
+            ):
+                candidates.append((float(candidate.fun), float(start_zeta), candidate))
+        return candidates
+
+    method = SIGMA2_PRIMARY_OPTIMIZER
+    candidates = optimize_from_starts(method)
+    n_primary_successful = len(candidates)
+    if not candidates:
+        method = SIGMA2_FALLBACK_OPTIMIZER
+        candidates = optimize_from_starts(method)
+    if not candidates:
+        raise RuntimeError("sigma2 optimization failed from all starts")
+
+    _, selected_start, result = min(candidates, key=lambda item: item[0])
+    sigma2 = float(result.x[0])
+    if not np.isfinite(sigma2) or sigma2 < sigma2_lower_bound:
+        raise RuntimeError("sigma2 optimization returned an invalid value")
+    diagnostics = {
+        "method": method,
+        "n_starts": int(zeta_starts.size),
+        "n_primary_successful_starts": int(n_primary_successful),
+        "n_successful_starts": int(len(candidates)),
+        "start_zeta": float(selected_start),
+        "zeta": float(result.x[1]),
+        "delta": float(result.x[2]),
+        "objective": float(result.fun),
+    }
+    if return_diagnostics:
+        return sigma2, diagnostics
+    return sigma2
 
 
 def mvn_upper_orthant_logprob(mean, cov, lower, options=None):
