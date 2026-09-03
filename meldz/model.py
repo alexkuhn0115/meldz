@@ -572,7 +572,11 @@ def compute_background_posterior(hyperparams, null_model):
     }
 
 
-def estimate_sigma2(y, hyperparams, cov_case=1):
+def estimate_sigma2(y, hyperparams, cov_case=1, sigma2_lower_bound=0.0):
+    """Profile the noise scale, optionally subject to a nonnegative floor."""
+    sigma2_lower_bound = float(sigma2_lower_bound)
+    if not np.isfinite(sigma2_lower_bound) or sigma2_lower_bound < 0.0:
+        raise ValueError("sigma2_lower_bound must be finite and nonnegative")
     if cov_case == 4:
         return 1.0
 
@@ -630,9 +634,9 @@ def estimate_sigma2(y, hyperparams, cov_case=1):
 
     result = minimize(
         neg_log_lik,
-        x0=np.array([1.0, 2.0, 2.0]),
+        x0=np.array([max(1.0, sigma2_lower_bound), 2.0, 2.0]),
         method="L-BFGS-B",
-        bounds=[(0.0, None), (0.0, 4.0), (1.0, 3.0)],
+        bounds=[(sigma2_lower_bound, None), (0.0, 4.0), (1.0, 3.0)],
     )
     return float(result.x[0])
 
@@ -802,7 +806,10 @@ def log_mvn_density(y, mean, cov):
 def make_alt_context(y, hyperparams, null_model, sigma2):
     y = np.asarray(y, dtype=float)
     ones = null_model["ones"]
-    C_diag = covariance_diag(hyperparams, sigma2, cov_case=1)
+    # The null model and alternative must use the same requested covariance
+    # parameterization. Reuse its realized diagonal rather than reconstructing
+    # an implicitly additive covariance here.
+    C_diag = np.asarray(null_model["C_diag"], dtype=float)
     return {
         "M_X_perp_times_M_ones": null_model["M_X_perp"] @ null_model["M_ones"],
         "Sigma_star_base": (
