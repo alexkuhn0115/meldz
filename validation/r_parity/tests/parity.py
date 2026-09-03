@@ -272,7 +272,12 @@ class StructuralParityTests(unittest.TestCase):
                     places=8,
                 )
 
-    def test_sigma2_estimate_matches_r_fixture(self):
+    def test_sigma2_estimate_uses_corrected_gls_weighting(self):
+        corrected_sigma2 = {
+            "spec_00004": 0.5683456866191019,
+            "spec_00033": 0.831449982096346,
+            "spec_02263": 1.2365446893223029,
+        }
         for spec_name in SPEC_NAMES:
             with self.subTest(spec=spec_name):
                 spec_dir = FIXTURE_ROOT / spec_name
@@ -284,11 +289,8 @@ class StructuralParityTests(unittest.TestCase):
                     hyperparams,
                     cov_case=1,
                 )
-                if spec_name == "spec_00004":
-                    self.assertAlmostEqual(got, 0.5988906909, places=5)
-                    self.assertLess(abs(got - float(summary["sigma2"])), 0.05)
-                else:
-                    self.assertLess(abs(got - float(summary["sigma2"])), 1.0e-4)
+                self.assertAlmostEqual(got, corrected_sigma2[spec_name], places=5)
+                self.assertGreater(abs(got - float(summary["sigma2"])), 1.0e-3)
 
     def test_fit_estimates_sigma2_by_default(self):
         spec_dir = FIXTURE_ROOT / "spec_00033"

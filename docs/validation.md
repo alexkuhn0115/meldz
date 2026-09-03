@@ -17,6 +17,12 @@ validation/r_parity/fixtures/spec_02263
 Each fixture contains the spectrum data, model hyperparameters, exported grids,
 selected intermediate quantities, and R reference outputs.
 
+The frozen R estimates of the additional variance are retained for provenance,
+but are not parity targets. The original diagonal-covariance shortcut weighted
+the response by the inverse variance twice when profiling the alternative
+model. Current `sigma2` regression tests instead use the corrected generalized
+least-squares calculation.
+
 ## Fast Parity Suite
 
 The default `environment.yml` is Python-only and is sufficient for the fast

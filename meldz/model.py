@@ -611,10 +611,12 @@ def estimate_sigma2(y, hyperparams, cov_case=1):
 
             W = compute_phi_matrix(zeta, delta, hyperparams)
             W_orth = M_X_perp @ M_ones @ W
-            sqrtC = np.sqrt(C_inv_diag)
-            eta_ls_base = C_inv_diag * (y - alpha_ls - X_perp @ beta_ls)
-            WSigma = W_orth * sqrtC[:, None]
-            bSigma = eta_ls_base * sqrtC
+            eta_residual = y - alpha_ls - X_perp @ beta_ls
+            WSigma, bSigma = _whiten_eta_system(
+                W_orth,
+                eta_residual,
+                C_inv_diag,
+            )
             A = WSigma.T @ WSigma
             b = WSigma.T @ bSigma
             eta_ls = np.linalg.solve(A, b)
@@ -808,13 +810,25 @@ def make_alt_context(y, hyperparams, null_model, sigma2):
             + hyperparams.b1**2 * (null_model["X_perp"] @ null_model["X_perp"].T)
             + np.diag(C_diag)
         ),
-        "eta_ls_base": null_model["C_inv_diag"] * (
+        "eta_residual": (
             y
             - null_model["alpha_ls"]
             - null_model["X_perp"] @ null_model["beta_ls"]
         ),
-        "sqrtC": np.sqrt(null_model["C_inv_diag"]),
+        "C_inv_diag": null_model["C_inv_diag"],
     }
+
+
+def _whiten_eta_system(design, residual, inverse_variance):
+    """Whiten an eta regression so its normal equations equal GLS."""
+    design = np.asarray(design, dtype=float)
+    residual = np.asarray(residual, dtype=float)
+    inverse_variance = np.asarray(inverse_variance, dtype=float)
+    sqrt_precision = np.sqrt(inverse_variance)
+    return (
+        design * sqrt_precision[:, None],
+        residual * sqrt_precision,
+    )
 
 
 def _solve_eta_posterior(
@@ -896,10 +910,11 @@ def compute_alt_loge_point(
         options=mvn_cdf_options,
     )
 
-    sqrtC = alt_context["sqrtC"]
-    eta_ls_base = alt_context["eta_ls_base"]
-    WC = W_orth * sqrtC[:, None]
-    bC = eta_ls_base * sqrtC
+    WC, bC = _whiten_eta_system(
+        W_orth,
+        alt_context["eta_residual"],
+        alt_context["C_inv_diag"],
+    )
     # Original algebraic form (valid when A is nonsingular):
     # A = WC.T @ WC
     # b = WC.T @ bC
