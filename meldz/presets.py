@@ -503,7 +503,8 @@ def _build_configurable_jwst_setup(
 def build_jwst_setup(
     data,
     *,
-    observed_intervals,
+    observed_intervals=None,
+    maximum_missing_cells=1,
     line_inventory="passage_revision",
     weak_location=PASSAGE_WEAK_LOCATION,
     weak_scale=PASSAGE_WEAK_SCALE,
@@ -515,10 +516,19 @@ def build_jwst_setup(
 ):
     """Build the frozen revision-default JWST model setup.
 
-    ``observed_intervals`` is a required sequence of ordered, non-overlapping
-    ``(lower, upper)`` wavelength pairs. It defines observable line coverage
-    explicitly; gaps between intervals are excluded from the active line set.
+    By default, one observable interval per filter is derived from its first
+    and last retained wavelengths. Internal gaps containing more than
+    ``maximum_missing_cells`` expected cells emit a data-quality warning but
+    do not split line eligibility. Passing ``observed_intervals`` explicitly
+    overrides this inference.
     """
+    if observed_intervals is None:
+        from meldz.io import observed_intervals_from_filters
+
+        observed_intervals = observed_intervals_from_filters(
+            data,
+            maximum_missing_cells=maximum_missing_cells,
+        )
     return _build_configurable_jwst_setup(
         data,
         observed_intervals=observed_intervals,

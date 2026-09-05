@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -139,16 +140,67 @@ def read_grizli_spec1d(
 def observed_intervals_from_filters(
     data,
     filter_intervals=PASSAGE_PAR028_FILTER_INTERVALS_UM,
+    maximum_missing_cells=1,
 ):
-    """Return configured intervals for the filters represented in ``data``."""
+    """Return one actual outer-support interval for each filter in ``data``.
+
+    Each interval uses the first and last observed wavelength in its filter.
+    An internal gap containing more than ``maximum_missing_cells`` expected
+    wavelength cells emits a warning but does not split the interval.
+    """
     data = pd.DataFrame(data)
-    if "filter" not in data:
-        raise ValueError("prepared spectrum must contain a 'filter' column")
+    required = {"filter", "wavelength"}
+    missing = required.difference(data.columns)
+    if missing:
+        raise ValueError(
+            f"prepared spectrum is missing required columns: {sorted(missing)}"
+        )
+    if (
+        not isinstance(maximum_missing_cells, (int, np.integer))
+        or int(maximum_missing_cells) < 0
+    ):
+        raise ValueError("maximum_missing_cells must be a nonnegative integer")
+    maximum_missing_cells = int(maximum_missing_cells)
+
     present = set(data["filter"].astype(str))
     unknown = present.difference(filter_intervals)
     if unknown:
         raise ValueError(f"no observed interval configured for filters: {sorted(unknown)}")
-    return [tuple(interval) for name, interval in filter_intervals.items() if name in present]
+
+    segments = []
+    for name, (nominal_lower, nominal_upper) in filter_intervals.items():
+        if name not in present:
+            continue
+        wavelengths = np.sort(
+            data.loc[data["filter"].astype(str) == name, "wavelength"]
+            .to_numpy(float)
+        )
+        if not np.all(np.isfinite(wavelengths)):
+            raise ValueError(f"{name} wavelengths must be finite")
+        if wavelengths.size < 2:
+            raise ValueError(f"{name} needs at least two observed wavelengths")
+        if np.any(np.diff(wavelengths) <= 0.0):
+            raise ValueError(f"{name} wavelengths must be strictly increasing")
+        if wavelengths[0] < nominal_lower or wavelengths[-1] > nominal_upper:
+            raise ValueError(f"{name} wavelengths fall outside its configured interval")
+
+        gaps = np.diff(wavelengths)
+        spacing = float(np.median(gaps))
+        expected_missing = np.maximum(
+            np.rint(gaps / spacing).astype(int) - 1,
+            0,
+        )
+        large_gaps = expected_missing[expected_missing > maximum_missing_cells]
+        if large_gaps.size:
+            warnings.warn(
+                f"{name} contains an internal gap with "
+                f"{int(large_gaps.max())} expected cells missing; "
+                "line eligibility still uses the filter's outer support",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+        segments.append((float(wavelengths[0]), float(wavelengths[-1])))
+    return segments
 
 
 def prepare_grizli_spec1d_batch(

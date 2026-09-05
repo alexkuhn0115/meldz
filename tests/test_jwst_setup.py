@@ -12,21 +12,43 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import meldz
-from meldz.model import load_hyperparams_from_fixture, make_background_basis
+from meldz.model import get_active, load_hyperparams_from_fixture, make_background_basis
 
 
 class JWSTSetupTests(unittest.TestCase):
-    def test_jwst_setup_requires_explicit_observed_intervals(self):
+    def test_jwst_setup_uses_actual_outer_support_without_splitting_internal_gaps(self):
         data = pd.DataFrame(
             {
-                "wavelength": [1.0, 1.1],
-                "flux": [0.0, 1.0],
-                "err": [0.2, 0.3],
+                "filter": ["F115W"] * 7,
+                "wavelength": [1.01, 1.02, 1.03, 1.05, 1.08, 1.09, 1.10],
+                "flux": [0.0] * 7,
+                "err": [0.2] * 7,
             }
         )
 
-        with self.assertRaisesRegex(TypeError, "observed_intervals"):
-            meldz.build_jwst_setup(data)
+        with self.assertWarnsRegex(RuntimeWarning, "F115W.*2 expected cells"):
+            setup = meldz.build_jwst_setup(data)
+
+        self.assertEqual(setup.hyperparams.lower, 1.01)
+        self.assertEqual(setup.hyperparams.upper, 1.10)
+        self.assertEqual(setup.hyperparams.missing_intervals.shape, (0, 2))
+
+        halpha = setup.hyperparams.lines.index("Halpha")
+        halpha_lab = setup.hyperparams.lab[halpha]
+        redshifts = np.array(
+            [
+                1.03 / halpha_lab - 1.0,
+                1.065 / halpha_lab - 1.0,
+                1.20 / halpha_lab - 1.0,
+            ]
+        )
+        active = get_active(
+            setup.hyperparams.lambdas,
+            redshifts,
+            setup.hyperparams,
+        )["active_star"][:, halpha]
+
+        np.testing.assert_array_equal(active, [1, 1, 0])
 
     def test_jwst_setup_derives_missing_coverage_from_observed_intervals(self):
         data = pd.DataFrame(

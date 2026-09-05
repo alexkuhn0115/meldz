@@ -15,7 +15,7 @@ At minimum, a fit needs:
 
 - observed wavelengths;
 - observed flux values on the same wavelength grid;
-- explicit observed wavelength intervals;
+- observed filter labels from which actual wavelength segments can be derived;
 - the JWST/manuscript hyperparameter configuration;
 - laboratory-frame emission-line definitions;
 - line-intensity prior parameters;
@@ -26,9 +26,13 @@ At minimum, a fit needs:
 For JWST spectra, `meldz.build_jwst_setup` constructs these pieces from a
 prepared spectrum table using the frozen revision defaults: the PASSAGE core
 line inventory, feature-level line-intensity priors, physical line-ratio
-constraints, background basis settings, and redshift/line-width grids. The
-caller supplies the observed wavelength intervals so missing coverage is
-handled explicitly for any number of grisms or detector segments.
+constraints, background basis settings, and redshift/line-width grids. One
+actual wavelength interval is derived from the retained observations in each
+filter using its first and last wavelength. By default, an internal gap
+containing more than one expected missing wavelength cell emits a data-quality
+warning but does not split line eligibility. Such spectra can then be removed
+by a documented preprocessing rule. A caller may instead supply explicit
+intervals for reproduction or an application-specific coverage rule.
 
 ## Preparing Grizli `spec1D.fits` Files
 
@@ -63,11 +67,15 @@ import meldz
 data = meldz.load_prepared_spectrum(
     "/path/to/private/meldz_outputs/par028_spectra.csv", "00004"
 )
-setup = meldz.build_jwst_setup(
-    data,
-    observed_intervals=meldz.observed_intervals_from_filters(data),
-)
+setup = meldz.build_jwst_setup(data)
 ```
+
+The inferred outer bounds are the first and last retained wavelengths in each
+filter, rather than the nominal filter boundaries. Consequently, an emission
+line is eligible only when its shifted center lies between the actual outer
+endpoints of an observed filter. Use
+`meldz.observed_intervals_from_filters(data)` to inspect those intervals
+directly. Internal gaps are warned about but do not alter eligibility.
 
 Pass `--keep-contamination` only for a targeted raw-flux sensitivity check.
 

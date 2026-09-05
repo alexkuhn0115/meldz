@@ -90,11 +90,13 @@ import meldz
 data = meldz.load_prepared_spectrum(
     "/path/to/private/meldz_outputs/par028_spectra.csv", "00004"
 )
-setup = meldz.build_jwst_setup(
-    data,
-    observed_intervals=meldz.observed_intervals_from_filters(data),
-)
+setup = meldz.build_jwst_setup(data)
 ```
+
+By default, MELDz uses the first and last retained wavelength in each filter.
+An internal gap containing more than one expected missing wavelength cell
+emits a data-quality warning but does not split the filter's line-eligibility
+interval. Pass `observed_intervals=` explicitly to override this inference.
 
 ## Legacy Manuscript `.dat` Example
 

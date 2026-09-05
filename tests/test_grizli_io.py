@@ -82,16 +82,64 @@ class GrizliSpectrumIOTests(unittest.TestCase):
         np.testing.assert_array_equal(corrected["err"], raw["err"])
         np.testing.assert_array_equal(raw["flux"], raw["raw_flux"])
 
-    def test_filter_intervals_helper_supports_missing_filters(self):
+    def test_filter_intervals_helper_uses_actual_outer_support(self):
         with tempfile.TemporaryDirectory() as tempdir:
             path = Path(tempdir) / "Par028_00004.spec1D.fits"
             self.make_fits(path)
             data = meldz.read_grizli_spec1d(path)
+            data = data.loc[data["filter"] == "F115W"]
 
         self.assertEqual(
             meldz.observed_intervals_from_filters(data),
-            [(1.010, 1.283), (1.751, 2.240)],
+            [(1.011, 1.282)],
         )
+
+    def test_filter_intervals_helper_warns_but_does_not_split_at_two_missing_cells(self):
+        data = pd.DataFrame(
+            {
+                "filter": ["F115W"] * 7,
+                "wavelength": [1.01, 1.02, 1.03, 1.05, 1.08, 1.09, 1.10],
+            }
+        )
+
+        with self.assertWarnsRegex(RuntimeWarning, "F115W.*2 expected cells"):
+            intervals = meldz.observed_intervals_from_filters(
+                data,
+                maximum_missing_cells=1,
+            )
+
+        self.assertEqual(intervals, [(1.01, 1.10)])
+
+    def test_filter_intervals_helper_keeps_one_missing_cell_inside_segment(self):
+        data = pd.DataFrame(
+            {
+                "filter": ["F115W"] * 6,
+                "wavelength": [1.01, 1.02, 1.03, 1.05, 1.06, 1.07],
+            }
+        )
+
+        intervals = meldz.observed_intervals_from_filters(
+            data,
+            maximum_missing_cells=1,
+        )
+
+        self.assertEqual(intervals, [(1.01, 1.07)])
+
+    def test_filter_intervals_helper_warns_without_rejecting_isolated_cell(self):
+        data = pd.DataFrame(
+            {
+                "filter": ["F115W"] * 4,
+                "wavelength": [1.01, 1.04, 1.05, 1.06],
+            }
+        )
+
+        with self.assertWarnsRegex(RuntimeWarning, "F115W.*2 expected cells"):
+            intervals = meldz.observed_intervals_from_filters(
+                data,
+                maximum_missing_cells=1,
+            )
+
+        self.assertEqual(intervals, [(1.01, 1.06)])
 
     def test_batch_reader_combines_grizli_files_in_object_order(self):
         with tempfile.TemporaryDirectory() as tempdir:
