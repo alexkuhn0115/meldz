@@ -16,6 +16,44 @@ from meldz.model import get_active, load_hyperparams_from_fixture, make_backgrou
 
 
 class JWSTSetupTests(unittest.TestCase):
+    def test_revision_setup_uses_four_five_seven_regional_background(self):
+        data = pd.DataFrame(
+            {
+                "filter": np.repeat(["F115W", "F150W", "F200W"], 10),
+                "wavelength": np.concatenate(
+                    [
+                        np.linspace(1.01, 1.28, 10),
+                        np.linspace(1.33, 1.67, 10),
+                        np.linspace(1.751, 2.24, 10),
+                    ]
+                ),
+                "flux": np.zeros(30),
+                "err": np.full(30, 0.2),
+            }
+        )
+
+        setup = meldz.build_jwst_setup(data)
+        hp = setup.hyperparams
+
+        self.assertEqual(hp.background_bases_by_region, (4, 5, 7))
+        np.testing.assert_array_equal(
+            hp.background_region_labels,
+            np.repeat([0, 1, 2], 10),
+        )
+        self.assertEqual(hp.n_bases, 16)
+        basis = make_background_basis(
+            hp.lambdas,
+            hp.n_bases,
+            hp.degree,
+            region_labels=hp.background_region_labels,
+            bases_by_region=hp.background_bases_by_region,
+        )
+        self.assertEqual(basis.shape, (30, 15))
+        self.assertEqual(
+            np.linalg.matrix_rank(np.column_stack([np.ones(30), basis])),
+            16,
+        )
+
     def test_jwst_setup_uses_actual_outer_support_without_splitting_internal_gaps(self):
         data = pd.DataFrame(
             {

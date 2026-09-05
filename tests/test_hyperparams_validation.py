@@ -37,6 +37,15 @@ def make_hyperparams(**updates):
 
 
 class HyperparamsValidationTests(unittest.TestCase):
+    def test_rejects_inconsistent_regional_background_metadata(self):
+        with self.assertRaisesRegex(ValueError, "one entry per wavelength"):
+            make_hyperparams(
+                background_region_labels=np.array(["F115W"]),
+                background_bases_by_region=(4,),
+                n_bases=4,
+                degree=3,
+            )
+
     def test_accepts_nonadjacent_children_with_a_shared_free_parent(self):
         hp = make_hyperparams(
             lab=np.array([0.5, 0.8, 0.49, 0.51]),

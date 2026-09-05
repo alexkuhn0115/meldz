@@ -97,6 +97,10 @@ By default, MELDz uses the first and last retained wavelength in each filter.
 An internal gap containing more than one expected missing wavelength cell
 emits a data-quality warning but does not split the filter's line-eligibility
 interval. Pass `observed_intervals=` explicitly to override this inference.
+For prepared PASSAGE spectra, the background uses independent cubic B-spline
+blocks with 4, 5, and 7 complete basis functions in F115W, F150W, and F200W.
+Removing the constant direction already represented by the intercept leaves
+15 spline coefficients.
 
 ## Legacy Manuscript `.dat` Example
 
@@ -222,10 +226,14 @@ result = meldz.fit(
 
 `result` is a dictionary containing the log Bayes factor, redshift posterior,
 HPD set, fitted line width, background summaries, and line-intensity summaries.
-By default, `meldz.fit` estimates the alternative-model MLE for `sigma2` and
-uses that plug-in value for both null and alternative fits, matching the
-manuscript workflow. Advanced users can still pass `sigma2=` explicitly for
-validation or sensitivity checks.
+By default, `meldz.fit` estimates `sigma2` separately under the alternative
+and null models. The alternative estimate uses deterministic redshift
+multi-start optimization; the null estimate uses bounded scalar optimization.
+The result records `sigma2_alt`, `sigma2_null`, and `sigma2_convention`, while
+`sigma2` remains an alias for `sigma2_alt`. Use
+`sigma2_convention="shared_m1"` to reproduce the submitted convention that
+reuses the alternative-model estimate under both models. Supplying `sigma2=`
+explicitly also reuses that value unless `sigma2_null=` is supplied.
 The default HPD mass is the two-sided normal three-sigma convention,
 `2 * Phi(3) - 1 = 0.9973002039367398`.
 

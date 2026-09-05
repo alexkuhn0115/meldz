@@ -9,7 +9,9 @@ import pandas as pd
 
 from meldz.model import (
     compute_null_model,
+    estimate_null_sigma2,
     estimate_sigma2,
+    fit_linedet_grid,
     load_hyperparams_from_fixture,
     make_alt_context,
 )
@@ -25,6 +27,79 @@ FIXTURE = (
 
 
 class Sigma2EstimationTests(unittest.TestCase):
+    def test_null_sigma2_fixture_regression(self):
+        hyperparams, _ = load_hyperparams_from_fixture(FIXTURE)
+        y = pd.read_csv(FIXTURE / "data.csv")["flux"].to_numpy(float)
+
+        self.assertAlmostEqual(
+            estimate_null_sigma2(y, hyperparams),
+            3.128213673565359,
+            places=8,
+        )
+
+    def test_fit_estimates_model_specific_variances_by_default(self):
+        hyperparams, _ = load_hyperparams_from_fixture(FIXTURE)
+        y = pd.read_csv(FIXTURE / "data.csv")["flux"].to_numpy(float)
+
+        with (
+            patch("meldz.model.estimate_sigma2", return_value=0.4) as alt_estimator,
+            patch(
+                "meldz.model.estimate_null_sigma2", return_value=0.7
+            ) as null_estimator,
+        ):
+            fit = fit_linedet_grid(
+                y,
+                hyperparams,
+                zeta_grid=np.array([1.0]),
+                delta_grid=np.array([2.0]),
+            )
+
+        alt_estimator.assert_called_once()
+        null_estimator.assert_called_once()
+        self.assertEqual(fit["sigma2"], 0.4)
+        self.assertEqual(fit["sigma2_alt"], 0.4)
+        self.assertEqual(fit["sigma2_null"], 0.7)
+        self.assertEqual(fit["sigma2_convention"], "model_specific")
+
+    def test_fit_retains_explicit_shared_m1_variance_convention(self):
+        hyperparams, _ = load_hyperparams_from_fixture(FIXTURE)
+        y = pd.read_csv(FIXTURE / "data.csv")["flux"].to_numpy(float)
+
+        with (
+            patch("meldz.model.estimate_sigma2", return_value=0.4),
+            patch("meldz.model.estimate_null_sigma2") as null_estimator,
+        ):
+            fit = fit_linedet_grid(
+                y,
+                hyperparams,
+                zeta_grid=np.array([1.0]),
+                delta_grid=np.array([2.0]),
+                sigma2_convention="shared_m1",
+            )
+
+        null_estimator.assert_not_called()
+        self.assertEqual(fit["sigma2_alt"], 0.4)
+        self.assertEqual(fit["sigma2_null"], 0.4)
+        self.assertEqual(fit["sigma2_convention"], "shared_m1")
+
+    def test_explicit_sigma2_is_reused_unless_null_value_is_supplied(self):
+        hyperparams, _ = load_hyperparams_from_fixture(FIXTURE)
+        y = pd.read_csv(FIXTURE / "data.csv")["flux"].to_numpy(float)
+
+        with patch("meldz.model.estimate_null_sigma2") as null_estimator:
+            fit = fit_linedet_grid(
+                y,
+                hyperparams,
+                zeta_grid=np.array([1.0]),
+                delta_grid=np.array([2.0]),
+                sigma2=0.4,
+            )
+
+        null_estimator.assert_not_called()
+        self.assertEqual(fit["sigma2_alt"], 0.4)
+        self.assertEqual(fit["sigma2_null"], 0.4)
+        self.assertEqual(fit["sigma2_convention"], "shared_m1")
+
     def test_alternative_context_reuses_requested_multiplicative_covariance(self):
         hyperparams, _ = load_hyperparams_from_fixture(FIXTURE)
         y = pd.read_csv(FIXTURE / "data.csv")["flux"].to_numpy(float)

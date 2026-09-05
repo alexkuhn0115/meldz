@@ -162,6 +162,39 @@ class PosteriorPredictiveSamplerTest(unittest.TestCase):
         np.testing.assert_allclose(left["y_tilde"], right["y_tilde"])
         self.assertEqual(left["model"], "M0")
 
+    def test_model_specific_fit_uses_each_models_variance_for_prediction(self):
+        y, hyperparams, fit, _delta_grid = self.make_fit()
+        fit = dict(fit)
+        fit["sigma2_alt"] = 0.04
+        fit["sigma2_null"] = 0.64
+        fit["sigma2_convention"] = "model_specific"
+
+        null_draws = sample_model_posterior_predictive(
+            y,
+            hyperparams,
+            fit,
+            model="M0",
+            n_draws=4,
+            seed=19,
+        )
+        alt_draws = sample_model_posterior_predictive(
+            y,
+            hyperparams,
+            fit,
+            model="M1",
+            n_draws=4,
+            seed=19,
+        )
+
+        np.testing.assert_allclose(
+            null_draws["predictive_sd"],
+            np.sqrt(hyperparams.err**2 + 0.64),
+        )
+        np.testing.assert_allclose(
+            alt_draws["predictive_sd"],
+            np.sqrt(hyperparams.err**2 + 0.04),
+        )
+
     def test_alternative_sampler_accepts_full_and_reconstructed_fit(self):
         y, hyperparams, fit, delta_grid = self.make_fit()
 

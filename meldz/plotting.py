@@ -1004,7 +1004,11 @@ def plot_fitted_spectrum(
     delta = float(fit_result["delta_hat"])
     eta = np.asarray(fit_result["eta_fit"], dtype=float)
 
-    null_model = fit_result["null_model"]
+    null_model = (
+        fit_result["alt_model"]
+        if "alt_model" in fit_result
+        else fit_result["null_model"]
+    )
     background = (
         float(fit_result["alpha_hat"])
         + null_model["X_perp"] @ np.asarray(fit_result["beta_hat"], dtype=float)

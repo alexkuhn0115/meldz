@@ -189,7 +189,12 @@ def sample_model_posterior_predictive(
     if int(n_draws) < 1:
         raise ValueError("n_draws must be positive")
     y = np.asarray(y, dtype=float)
-    sigma2 = float(fit_result["sigma2"])
+    variance_key = "sigma2_null" if model == "M0" else "sigma2_alt"
+    sigma2 = float(
+        fit_result[variance_key]
+        if variance_key in fit_result
+        else fit_result["sigma2"]
+    )
     predictive_sd = np.sqrt(covariance_diag(hyperparams, sigma2, cov_case))
     if model == "M1" and "param_grid" in fit_result:
         sampled = sample_posterior_predictive(

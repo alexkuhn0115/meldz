@@ -246,6 +246,11 @@ JWST_ZETA_RESOLUTION = 0.001
 JWST_ZETA_GRID = np.round(np.arange(0.001, 4.0, JWST_ZETA_RESOLUTION), 3)
 REVISION_ZETA_MAX = 4.0
 REVISION_ZETA_GRID = JWST_ZETA_GRID.copy()
+PASSAGE_REGIONAL_BACKGROUND_BASES = {
+    "F115W": 4,
+    "F150W": 5,
+    "F200W": 7,
+}
 
 
 @dataclass(frozen=True)
@@ -477,6 +482,31 @@ def _build_configurable_jwst_setup(
         a2_vec[[siii_blue, siii_red]] = locations
         b2_vec[[siii_blue, siii_red]] = scales
 
+    regional_labels = None
+    regional_bases = ()
+    regional_n_bases = hp.n_bases
+    if "filter" in data.columns:
+        filter_values = data["filter"].astype(str).to_numpy()
+        present_filters = [
+            name for name in PASSAGE_REGIONAL_BACKGROUND_BASES
+            if np.any(filter_values == name)
+        ]
+        unknown_filters = set(filter_values).difference(
+            PASSAGE_REGIONAL_BACKGROUND_BASES
+        )
+        if unknown_filters:
+            raise ValueError(
+                "no regional background basis configured for filters: "
+                f"{sorted(unknown_filters)}"
+            )
+        regional_labels = np.empty(len(filter_values), dtype=int)
+        for index, name in enumerate(present_filters):
+            regional_labels[filter_values == name] = index
+        regional_bases = tuple(
+            PASSAGE_REGIONAL_BACKGROUND_BASES[name] for name in present_filters
+        )
+        regional_n_bases = sum(regional_bases)
+
     hyperparams = replace(
         hp,
         lab=lab,
@@ -496,6 +526,9 @@ def _build_configurable_jwst_setup(
         lower=lower,
         upper=upper,
         missing_intervals=missing_intervals,
+        n_bases=regional_n_bases,
+        background_region_labels=regional_labels,
+        background_bases_by_region=regional_bases,
     )
     return replace(setup, hyperparams=hyperparams)
 

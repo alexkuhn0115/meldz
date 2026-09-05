@@ -140,6 +140,9 @@ def write_summary(result, out_dir, prior_prob_alt=0.1):
                 "zeta_hat": result["zeta_hat"],
                 "delta_hat": result["delta_hat"],
                 "sigma2": result["sigma2"],
+                "sigma2_alt": result["sigma2_alt"],
+                "sigma2_null": result["sigma2_null"],
+                "sigma2_convention": result["sigma2_convention"],
                 "sigma2_source": result["sigma2_source"],
             }
         ]

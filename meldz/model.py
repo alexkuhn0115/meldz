@@ -5,8 +5,8 @@ import warnings
 import numpy as np
 import pandas as pd
 from patsy import dmatrix
-from scipy.linalg import cho_factor, cho_solve
-from scipy.optimize import minimize
+from scipy.linalg import cho_factor, cho_solve, helmert
+from scipy.optimize import minimize, minimize_scalar
 from scipy.special import expit, logsumexp
 from scipy.stats import beta, multivariate_normal, norm, truncnorm as scipy_truncnorm
 
@@ -107,6 +107,8 @@ class Hyperparams:
     line_width_transition: float | None = None
     blue_to_red_width_ratio: float = 1.0
     smooth_line_width_fractional_change: float = 0.0
+    background_region_labels: np.ndarray | None = None
+    background_bases_by_region: tuple[int, ...] = ()
 
     def __post_init__(self):
         line_arrays = {
@@ -186,6 +188,39 @@ class Hyperparams:
             _, _, minimum_ratio = constraint
             if not np.isfinite(minimum_ratio) or minimum_ratio <= 0.0:
                 raise ValueError("minimum line-intensity ratios must be positive")
+
+        region_labels = self.background_region_labels
+        bases_by_region = tuple(self.background_bases_by_region)
+        if region_labels is None:
+            if bases_by_region:
+                raise ValueError(
+                    "background_bases_by_region requires background_region_labels"
+                )
+        else:
+            labels = np.asarray(region_labels)
+            if labels.ndim != 1 or labels.size != len(self.lambdas):
+                raise ValueError(
+                    "background_region_labels must have one entry per wavelength"
+                )
+            if not np.issubdtype(labels.dtype, np.integer):
+                raise ValueError("background_region_labels must contain integers")
+            unique = np.unique(labels.astype(int))
+            if not np.array_equal(unique, np.arange(unique.size)):
+                raise ValueError(
+                    "background_region_labels must be consecutive zero-based groups"
+                )
+            if len(bases_by_region) != unique.size:
+                raise ValueError(
+                    "background_bases_by_region must have one entry per region"
+                )
+            if any(int(value) <= self.degree for value in bases_by_region):
+                raise ValueError(
+                    "each regional basis count must be greater than degree"
+                )
+            if sum(int(value) for value in bases_by_region) != self.n_bases:
+                raise ValueError(
+                    "n_bases must equal the sum of background_bases_by_region"
+                )
 
 
 def lab_to_shift(lab, z):
@@ -394,8 +429,47 @@ def get_constraints(active_idx, hyperparams):
     return D, d
 
 
-def make_background_basis(lambdas, n_bases, degree):
+def make_background_basis(
+    lambdas,
+    n_bases,
+    degree,
+    *,
+    region_labels=None,
+    bases_by_region=None,
+):
     lambdas = np.asarray(lambdas, dtype=float)
+    if region_labels is not None:
+        labels = np.asarray(region_labels, dtype=int)
+        bases = (
+            ()
+            if bases_by_region is None
+            else tuple(int(value) for value in bases_by_region)
+        )
+        if labels.shape != lambdas.shape:
+            raise ValueError("region_labels must have one entry per wavelength")
+        regions = np.unique(labels)
+        if not np.array_equal(regions, np.arange(regions.size)):
+            raise ValueError("region_labels must be consecutive zero-based groups")
+        if len(bases) != regions.size or sum(bases) != int(n_bases):
+            raise ValueError("bases_by_region is inconsistent with regions or n_bases")
+        full_basis = np.zeros((lambdas.size, int(n_bases)))
+        column_start = 0
+        for region, count in enumerate(bases):
+            rows = labels == region
+            if int(rows.sum()) < count:
+                raise ValueError("each region needs at least its requested basis count")
+            formula = (
+                f"bs(x, df={count}, degree={degree}, "
+                "include_intercept=True) - 1"
+            )
+            local = np.asarray(
+                dmatrix(formula, {"x": lambdas[rows]}, return_type="dataframe")
+            )
+            full_basis[rows, column_start : column_start + count] = local
+            column_start += count
+        return full_basis @ helmert(int(n_bases), full=False).T
+    if bases_by_region is not None and len(bases_by_region) > 0:
+        raise ValueError("bases_by_region requires region_labels")
     n_internal_knots = n_bases - degree - 1
     probs = np.linspace(0.0, 1.0, n_internal_knots + 2)[1:-1]
     knots = np.quantile(lambdas, probs)
@@ -406,6 +480,16 @@ def make_background_basis(lambdas, n_bases, degree):
     )
     return np.asarray(
         dmatrix(formula, {"x": lambdas}, return_type="dataframe")
+    )
+
+
+def _background_basis_from_hyperparams(hyperparams):
+    return make_background_basis(
+        hyperparams.lambdas,
+        hyperparams.n_bases,
+        hyperparams.degree,
+        region_labels=hyperparams.background_region_labels,
+        bases_by_region=hyperparams.background_bases_by_region,
     )
 
 
@@ -494,11 +578,7 @@ def compute_null_model(y, hyperparams, sigma2, cov_case):
     C_inv_diag = 1.0 / C_diag
     n = y.size
     ones = np.ones((n, 1))
-    X = make_background_basis(
-        hyperparams.lambdas,
-        hyperparams.n_bases,
-        hyperparams.degree,
-    )
+    X = _background_basis_from_hyperparams(hyperparams)
 
     denom = float((ones.T @ (C_inv_diag[:, None] * ones)).item())
     P_ones = ones @ (ones.T * C_inv_diag) / denom
@@ -595,11 +675,7 @@ def estimate_sigma2(
     y = np.asarray(y, dtype=float)
     n = y.size
     ones = np.ones((n, 1))
-    X = make_background_basis(
-        hyperparams.lambdas,
-        hyperparams.n_bases,
-        hyperparams.degree,
-    )
+    X = _background_basis_from_hyperparams(hyperparams)
 
     def neg_log_lik(par):
         sigma2, zeta, delta = par
@@ -710,6 +786,80 @@ def estimate_sigma2(
     if return_diagnostics:
         return sigma2, diagnostics
     return sigma2
+
+
+def estimate_null_sigma2(
+    y,
+    hyperparams,
+    cov_case=1,
+    sigma2_lower_bound=0.0,
+):
+    """Profile the scalar covariance parameter under the no-line model."""
+    sigma2_lower_bound = float(sigma2_lower_bound)
+    if not np.isfinite(sigma2_lower_bound) or sigma2_lower_bound < 0.0:
+        raise ValueError("sigma2_lower_bound must be finite and nonnegative")
+    if cov_case == 4:
+        return 1.0
+
+    y = np.asarray(y, dtype=float)
+    if y.ndim != 1 or y.size != len(hyperparams.lambdas):
+        raise ValueError("y must have one entry per wavelength")
+    X = _background_basis_from_hyperparams(hyperparams)
+    design = np.column_stack((np.ones(y.size), X))
+
+    def negative_profile_log_likelihood(value):
+        sigma2 = float(value)
+        try:
+            variance = covariance_diag(hyperparams, sigma2, cov_case)
+            inverse_variance = 1.0 / variance
+            weighted_design = design * np.sqrt(inverse_variance)[:, None]
+            weighted_response = y * np.sqrt(inverse_variance)
+            coefficients = np.linalg.lstsq(
+                weighted_design,
+                weighted_response,
+                rcond=None,
+            )[0]
+            residual = y - design @ coefficients
+            return float(
+                0.5
+                * (
+                    np.log(variance).sum()
+                    + np.sum(residual**2 / variance)
+                    + y.size * np.log(2.0 * np.pi)
+                )
+            )
+        except (ValueError, np.linalg.LinAlgError, FloatingPointError):
+            return np.inf
+
+    if cov_case == 2:
+        scale_guess = float(
+            np.var(y) / max(np.median(np.asarray(hyperparams.err) ** 2), 1.0e-12)
+        )
+    else:
+        scale_guess = float(np.var(y))
+    upper = max(
+        sigma2_lower_bound + 1.0,
+        100.0 * scale_guess,
+        100.0 * float(np.max(np.asarray(hyperparams.err) ** 2)),
+    )
+    optimized = minimize_scalar(
+        negative_profile_log_likelihood,
+        method="bounded",
+        bounds=(sigma2_lower_bound, upper),
+        options={"xatol": 1.0e-10},
+    )
+    candidates = [
+        (
+            sigma2_lower_bound,
+            negative_profile_log_likelihood(sigma2_lower_bound),
+        )
+    ]
+    if optimized.success:
+        candidates.append((float(optimized.x), float(optimized.fun)))
+    sigma2, objective = min(candidates, key=lambda item: item[1])
+    if not np.isfinite([sigma2, objective]).all():
+        raise RuntimeError("null sigma2 optimization failed")
+    return float(sigma2)
 
 
 def mvn_upper_orthant_logprob(mean, cov, lower, options=None):
@@ -1392,14 +1542,44 @@ def fit_linedet_grid(
     chunk_size=None,
     mvn_cdf_options=None,
     blas_threads=None,
+    sigma2_null=None,
+    sigma2_convention="model_specific",
+    sigma2_lower_bound=0.0,
 ):
     blas_threads = _resolve_parallel_blas_threads(n_jobs, blas_threads)
+    if sigma2_convention not in {"model_specific", "shared_m1"}:
+        raise ValueError(
+            "sigma2_convention must be 'model_specific' or 'shared_m1'"
+        )
     if sigma2 is None:
-        sigma2 = estimate_sigma2(y, hyperparams, cov_case=cov_case)
+        sigma2 = estimate_sigma2(
+            y,
+            hyperparams,
+            cov_case=cov_case,
+            sigma2_lower_bound=sigma2_lower_bound,
+        )
         sigma2_source = "estimated"
     else:
         sigma2 = float(sigma2)
         sigma2_source = "provided"
+    sigma2_alt = float(sigma2)
+    if sigma2_null is not None:
+        sigma2_null = float(sigma2_null)
+        sigma2_null_source = "provided"
+        sigma2_convention_used = "model_specific"
+    elif sigma2_source == "provided" or sigma2_convention == "shared_m1":
+        sigma2_null = sigma2_alt
+        sigma2_null_source = "reused_m1"
+        sigma2_convention_used = "shared_m1"
+    else:
+        sigma2_null = estimate_null_sigma2(
+            y,
+            hyperparams,
+            cov_case=cov_case,
+            sigma2_lower_bound=sigma2_lower_bound,
+        )
+        sigma2_null_source = "estimated"
+        sigma2_convention_used = "model_specific"
 
     zeta_grid = np.asarray(zeta_grid, dtype=float)
     delta_grid = np.asarray(delta_grid, dtype=float)
@@ -1407,18 +1587,28 @@ def fit_linedet_grid(
         [(zeta, delta) for zeta in zeta_grid for delta in delta_grid],
         columns=["zeta", "delta"],
     )
-    null_model = compute_null_model(
+    alt_model = compute_null_model(
         y,
         hyperparams,
-        sigma2=sigma2,
+        sigma2=sigma2_alt,
         cov_case=cov_case,
+    )
+    null_model = (
+        alt_model
+        if sigma2_null == sigma2_alt
+        else compute_null_model(
+            y,
+            hyperparams,
+            sigma2=sigma2_null,
+            cov_case=cov_case,
+        )
     )
     evaluated = evaluate_param_grid_rows(
         y,
         hyperparams,
         param_grid,
-        null_model=null_model,
-        sigma2=sigma2,
+        null_model=alt_model,
+        sigma2=sigma2_alt,
         zeta_resolution=zeta_resolution,
         delta_prior_values=delta_grid,
         n_jobs=n_jobs,
@@ -1439,29 +1629,29 @@ def fit_linedet_grid(
         hyperparams,
         zeta=summary["zeta_hat"],
         delta_grid=delta_grid,
-        null_model=null_model,
-        sigma2=sigma2,
+        null_model=alt_model,
+        sigma2=sigma2_alt,
     )
     fit_point = compute_alt_loge_point(
         y,
         hyperparams,
         zeta=summary["zeta_hat"],
         delta=delta_summary["delta_hat"],
-        null_model=null_model,
-        sigma2=sigma2,
+        null_model=alt_model,
+        sigma2=sigma2_alt,
     )
     eta_fit, eta_fit_backend = truncated_eta_mean_from_alt_result(
         fit_point,
         eta_moment_backend=eta_moment_backend,
     )
-    background = compute_background_posterior(hyperparams, null_model)
+    background = compute_background_posterior(hyperparams, alt_model)
     eta_summary = estimate_eta_at_zeta(
         y,
         hyperparams,
         zeta=summary["zeta_hat"],
         delta_grid=delta_grid,
-        null_model=null_model,
-        sigma2=sigma2,
+        null_model=alt_model,
+        sigma2=sigma2_alt,
         eta_moment_backend=eta_moment_backend,
     )
 
@@ -1488,8 +1678,13 @@ def fit_linedet_grid(
         "zeta_posterior": summary["zeta_posterior"],
         "param_grid": evaluated,
         "null_model": null_model,
-        "sigma2": sigma2,
+        "alt_model": alt_model,
+        "sigma2": sigma2_alt,
+        "sigma2_alt": sigma2_alt,
+        "sigma2_null": float(sigma2_null),
+        "sigma2_convention": sigma2_convention_used,
         "sigma2_source": sigma2_source,
+        "sigma2_null_source": sigma2_null_source,
     }
 
 
@@ -1695,8 +1890,12 @@ def sample_posterior_parameters(
     """
     rng = np.random.default_rng(seed)
     y = np.asarray(y, dtype=float)
-    null_model = fit_result["null_model"]
-    sigma2 = fit_result["sigma2"]
+    null_model = (
+        fit_result["alt_model"]
+        if "alt_model" in fit_result
+        else fit_result["null_model"]
+    )
+    sigma2 = float(fit_result.get("sigma2_alt", fit_result["sigma2"]))
 
     param_grid = fit_result["param_grid"]
     log_joint = param_grid["log_joint"].to_numpy(float)
@@ -1784,8 +1983,12 @@ def sample_posterior_parameters(
 def sample_posterior_predictive(y, hyperparams, fit_result, n=5000, seed=1):
     rng = np.random.default_rng(seed)
     y = np.asarray(y, dtype=float)
-    null_model = fit_result["null_model"]
-    sigma2 = fit_result["sigma2"]
+    null_model = (
+        fit_result["alt_model"]
+        if "alt_model" in fit_result
+        else fit_result["null_model"]
+    )
+    sigma2 = float(fit_result.get("sigma2_alt", fit_result["sigma2"]))
     C_diag = covariance_diag(hyperparams, sigma2, cov_case=1)
 
     alpha_sample = rng.normal(

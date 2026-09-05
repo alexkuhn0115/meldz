@@ -96,6 +96,7 @@ class StructuralParityTests(unittest.TestCase):
             "build_legacy_jwst_setup",
             "estimate_delta_at_zeta",
             "estimate_eta_at_zeta",
+            "estimate_null_sigma2",
             "estimate_sigma2",
             "evaluate_param_grid_rows",
             "fit",
@@ -297,7 +298,7 @@ class StructuralParityTests(unittest.TestCase):
                 self.assertAlmostEqual(got, corrected_sigma2[spec_name], places=5)
                 self.assertGreater(abs(got - float(summary["sigma2"])), 1.0e-3)
 
-    def test_fit_estimates_sigma2_by_default(self):
+    def test_fit_estimates_sigma2_under_shared_legacy_convention(self):
         spec_dir = FIXTURE_ROOT / "spec_00033"
         hyperparams, _bg_basis = load_hyperparams_from_fixture(spec_dir)
         y = pd.read_csv(spec_dir / "data.csv")["flux"].to_numpy(float)
@@ -312,6 +313,7 @@ class StructuralParityTests(unittest.TestCase):
             delta_grid=delta_grid,
             zeta_resolution=0.001,
             eta_moment_backend="truncnorm-package",
+            sigma2_convention="shared_m1",
         )
         explicit_fit = fit_linedet_grid(
             y,
@@ -325,6 +327,7 @@ class StructuralParityTests(unittest.TestCase):
 
         self.assertAlmostEqual(default_fit["sigma2"], expected_sigma2, places=12)
         self.assertEqual(default_fit["sigma2_source"], "estimated")
+        self.assertEqual(default_fit["sigma2_convention"], "shared_m1")
         self.assertEqual(explicit_fit["sigma2_source"], "provided")
         self.assertLess(abs(default_fit["log_BF"] - explicit_fit["log_BF"]), 1.0e-3)
 

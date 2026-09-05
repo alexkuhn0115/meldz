@@ -33,6 +33,10 @@ containing more than one expected missing wavelength cell emits a data-quality
 warning but does not split line eligibility. Such spectra can then be removed
 by a documented preprocessing rule. A caller may instead supply explicit
 intervals for reproduction or an application-specific coverage rule.
+Prepared spectra carrying PASSAGE filter labels use independent cubic
+B-spline blocks with 4, 5, and 7 complete basis functions in F115W, F150W,
+and F200W. Their shared constant direction is removed because the model has a
+separate intercept, leaving 15 spline coefficients.
 
 ## Preparing Grizli `spec1D.fits` Files
 
@@ -191,11 +195,13 @@ wavelength. Each interval must contain observations. A single interval handles
 continuous coverage; any subset of disjoint intervals handles fewer grisms or
 other missing detector regions without changing `meldz.fit`.
 
-By default, MELDz estimates the alternative-model MLE for `sigma2` with
-`cov_case=1` and uses that plug-in value for both the null and alternative
-fits, matching the manuscript workflow. An explicit `sigma2=` value can be
-provided for validation or sensitivity checks, but this is not the recommended
-default user path.
+By default, MELDz estimates the additive `sigma2` separately under the null
+and alternative models. The alternative estimate uses deterministic
+redshift multi-start optimization, whereas the null estimate is a bounded
+one-dimensional optimization. Use `sigma2_convention="shared_m1"` for the
+submitted convention that estimates `sigma2` under the alternative and reuses
+it under the null. An explicit `sigma2=` value is reused under both models
+unless `sigma2_null=` is also supplied.
 
 ## Outputs
 
