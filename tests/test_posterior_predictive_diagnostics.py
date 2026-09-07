@@ -250,6 +250,23 @@ class PosteriorPredictiveSamplerTest(unittest.TestCase):
         for key in ("y_tilde", "m", "alpha", "beta", "zeta", "delta"):
             np.testing.assert_allclose(diagnostic[key], historical[key])
 
+    def test_relaxed_eta_ess_policy_reports_sampling_quality(self):
+        y, hyperparams, fit, delta_grid = self.make_fit()
+
+        diagnostic = posterior_predictive_check(
+            y,
+            hyperparams,
+            fit,
+            model="M1",
+            n_draws=10,
+            seed=29,
+            delta_grid=delta_grid,
+            require_full_eta_ess=False,
+        )
+
+        self.assertEqual(diagnostic["summary"]["eta_raw_draws"], 10)
+        self.assertTrue(diagnostic["summary"]["eta_ess_requirement_met"])
+
     def test_diagnostic_sampler_rejects_unsupported_covariance_cases(self):
         y, hyperparams, fit, _delta_grid = self.make_fit()
 
@@ -346,6 +363,24 @@ class PosteriorPredictiveApiTest(unittest.TestCase):
 
         self.assertIn("log_BF", result["fit"])
         self.assertEqual(result["diagnostics"]["summary"]["n_draws"], 4)
+
+    def test_fit_and_check_exposes_relaxed_eta_ess_policy(self):
+        y, hyperparams, _fit, delta_grid = PosteriorPredictiveSamplerTest.make_fit()
+
+        result = fit_and_check(
+            y,
+            hyperparams,
+            np.array([0.0, 0.02]),
+            delta_grid,
+            sigma2=0.04,
+            zeta_resolution=0.02,
+            n_jobs=1,
+            n_ppc_draws=4,
+            ppc_seed=41,
+            ppc_require_full_eta_ess=False,
+        )
+
+        self.assertEqual(result["diagnostics"]["summary"]["eta_raw_draws"], 4)
 
 
 class PosteriorPredictivePlotTest(unittest.TestCase):

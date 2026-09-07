@@ -24,6 +24,8 @@ SIGMA2_ZETA_START_SPACING = 0.25
 SIGMA2_DELTA_START = 2.0
 SIGMA2_PRIMARY_OPTIMIZER = "L-BFGS-B"
 SIGMA2_FALLBACK_OPTIMIZER = "Powell"
+TRUNCATED_MVN_REJECTION_MAX_DRAWS = 10000
+TRUNCATED_MVN_GIBBS_BURNIN = 100
 
 
 def _validate_prior_prob_alt(prior_prob_alt):
@@ -1780,19 +1782,42 @@ def _gibbs_effective_sample_size(samples):
     return float(np.nanmin(ess))
 
 
-def _require_total_effective_draws(sampling_summaries, requested):
-    """Require rejection counts plus Gibbs ESS to meet the draw request."""
+def _summarize_total_effective_draws(sampling_summaries, requested):
+    """Summarize raw and effective constrained-normal draws."""
     effective_draws = float(
         sum(summary["effective_draws"] for summary in sampling_summaries)
     )
+    raw_draws = int(
+        sum(
+            summary.get(
+                "n_raw",
+                summary.get("n_rejection", 0) + summary.get("n_gibbs", 0),
+            )
+            for summary in sampling_summaries
+        )
+    )
     requested = int(requested)
-    if not np.isfinite(effective_draws) or effective_draws < requested:
+    return {
+        "effective_draws": effective_draws,
+        "raw_draws": raw_draws,
+        "requested_draws": requested,
+        "requirement_met": bool(
+            np.isfinite(effective_draws) and effective_draws >= requested
+        ),
+    }
+
+
+def _require_total_effective_draws(sampling_summaries, requested):
+    """Require rejection counts plus Gibbs ESS to meet the draw request."""
+    summary = _summarize_total_effective_draws(sampling_summaries, requested)
+    if not summary["requirement_met"]:
         raise RuntimeError(
             "truncated MVN sampling supplied an estimated effective sample "
-            f"size of {effective_draws:.1f}, below the requested {requested}; "
+            f"size of {summary['effective_draws']:.1f}, below the requested "
+            f"{summary['requested_draws']}; "
             "posterior predictive diagnostics are unavailable"
         )
-    return effective_draws
+    return summary["effective_draws"]
 
 
 def sample_truncated_mvn_linear(
@@ -1803,7 +1828,9 @@ def sample_truncated_mvn_linear(
     d,
     n,
     batch_size=256,
-    max_draws=200000,
+    max_draws=TRUNCATED_MVN_REJECTION_MAX_DRAWS,
+    fallback_initial=None,
+    gibbs_burnin=TRUNCATED_MVN_GIBBS_BURNIN,
     return_sampling_summary=False,
 ):
     mean = np.asarray(mean, dtype=float)
@@ -1824,37 +1851,55 @@ def sample_truncated_mvn_linear(
         sampling_summary = {
             "n_rejection": int(n),
             "n_gibbs": 0,
+            "n_raw": int(n),
+            "n_burnin": 0,
+            "initialization": "rejection",
             "gibbs_min_ess": 0.0,
             "effective_draws": float(n),
         }
         return (result, sampling_summary) if return_sampling_summary else result
 
-    accepted = np.asarray(samples, dtype=float)
+    accepted = np.asarray(samples, dtype=float).reshape(-1, mean.size)
     remaining = int(n) - len(samples)
     if not len(accepted):
-        raise RuntimeError(
-            "truncated MVN rejection sampler could not provide a stationary "
-            "starting draw for Gibbs sampling"
+        if fallback_initial is None:
+            raise RuntimeError(
+                "truncated MVN rejection sampler could not provide a stationary "
+                "starting draw for Gibbs sampling"
+            )
+        initial = (
+            fallback_initial()
+            if callable(fallback_initial)
+            else fallback_initial
         )
-    fallback = _sample_truncated_mvn_gibbs(
+        initialization = "feasible_fallback"
+        burnin = int(gibbs_burnin)
+        if burnin < 0:
+            raise ValueError("gibbs_burnin must be nonnegative")
+    else:
+        initial = accepted[-1]
+        initialization = "stationary_rejection"
+        burnin = 0
+    fallback_with_burnin = _sample_truncated_mvn_gibbs(
         rng,
         mean,
         cov,
         D,
         d,
-        remaining,
-        initial=accepted[-1],
+        remaining + burnin,
+        initial=initial,
     )
+    fallback = fallback_with_burnin[burnin:]
     gibbs_min_ess = _gibbs_effective_sample_size(fallback)
     if not np.isfinite(gibbs_min_ess):
-        raise RuntimeError(
-            "truncated MVN Gibbs completion produced too few draws to estimate "
-            "effective sample size"
-        )
+        gibbs_min_ess = 0.0
     result = np.vstack([accepted, fallback])
     sampling_summary = {
         "n_rejection": int(len(accepted)),
         "n_gibbs": int(len(fallback)),
+        "n_raw": int(len(result)),
+        "n_burnin": burnin,
+        "initialization": initialization,
         "gibbs_min_ess": float(gibbs_min_ess),
         "effective_draws": float(len(accepted) + gibbs_min_ess),
     }
@@ -1940,6 +1985,9 @@ def sample_posterior_parameters(
             alt["D"],
             alt["d"],
             n=len(indices),
+            fallback_initial=lambda alt=alt: truncated_eta_mean_from_alt_result(
+                alt
+            )[0],
             return_sampling_summary=True,
         )
         eta_sampling.append(
@@ -1980,7 +2028,14 @@ def sample_posterior_parameters(
     return draws
 
 
-def sample_posterior_predictive(y, hyperparams, fit_result, n=5000, seed=1):
+def sample_posterior_predictive(
+    y,
+    hyperparams,
+    fit_result,
+    n=5000,
+    seed=1,
+    require_full_eta_ess=True,
+):
     rng = np.random.default_rng(seed)
     y = np.asarray(y, dtype=float)
     null_model = (
@@ -2030,6 +2085,9 @@ def sample_posterior_predictive(y, hyperparams, fit_result, n=5000, seed=1):
             alt["D"],
             alt["d"],
             n=len(indices),
+            fallback_initial=lambda alt=alt: truncated_eta_mean_from_alt_result(
+                alt
+            )[0],
             return_sampling_summary=True,
         )
         eta_sampling.append(
@@ -2044,7 +2102,9 @@ def sample_posterior_predictive(y, hyperparams, fit_result, n=5000, seed=1):
             eta_sample[draw_i] = curr_eta[local_i]
             W_list[draw_i] = alt["W"]
 
-    effective_draws = _require_total_effective_draws(eta_sampling, n)
+    sampling_quality = _summarize_total_effective_draws(eta_sampling, n)
+    if require_full_eta_ess:
+        _require_total_effective_draws(eta_sampling, n)
     X = null_model["X_perp"]
     m = np.empty((n, y.size))
     for i in range(n):
@@ -2060,7 +2120,9 @@ def sample_posterior_predictive(y, hyperparams, fit_result, n=5000, seed=1):
         "zeta": sampled_grid["zeta"].to_numpy(float),
         "delta": sampled_grid["delta"].to_numpy(float),
         "eta_sampling": eta_sampling,
-        "eta_effective_draws": effective_draws,
+        "eta_effective_draws": sampling_quality["effective_draws"],
+        "eta_raw_draws": sampling_quality["raw_draws"],
+        "eta_ess_requirement_met": sampling_quality["requirement_met"],
     }
 
 

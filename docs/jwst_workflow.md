@@ -253,6 +253,16 @@ fig, axes = meldz.plot_posterior_predictive_diagnostics(
 )
 ```
 
+Constrained line-intensity draws use rejection sampling when practical and
+otherwise initialize coordinate Gibbs sampling at the constrained posterior
+mean, followed by burn-in. By default, a PPC remains unavailable unless the
+estimated effective number of line-intensity draws reaches `n_draws`. For a
+sampling audit, pass `require_full_eta_ess=False`; the returned summary then
+reports `eta_raw_draws`, `eta_effective_draws`, and
+`eta_ess_requirement_met` without discarding a completed lower-ESS draw set.
+This option changes only diagnostic sampling, not the fitted model or Bayes
+factor.
+
 For a new spectrum, fitting and checking can be requested together:
 
 ```python

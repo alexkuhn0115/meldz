@@ -7,6 +7,7 @@ import pandas as pd
 
 from meldz.model import (
     _require_total_effective_draws,
+    _summarize_total_effective_draws,
     compute_alt_loge_point,
     compute_background_posterior,
     compute_null_model,
@@ -16,6 +17,7 @@ from meldz.model import (
     make_alt_context,
     sample_posterior_predictive,
     sample_truncated_mvn_linear,
+    truncated_eta_mean_from_alt_result,
 )
 
 
@@ -180,6 +182,7 @@ def sample_model_posterior_predictive(
     seed=1,
     delta_grid=None,
     cov_case=1,
+    require_full_eta_ess=True,
 ):
     """Draw replicated spectra under one fitted MELDz model."""
     if model not in {"M0", "M1"}:
@@ -203,6 +206,7 @@ def sample_model_posterior_predictive(
             fit_result,
             n=int(n_draws),
             seed=seed,
+            require_full_eta_ess=require_full_eta_ess,
         )
         return {
             "model": model,
@@ -310,6 +314,9 @@ def sample_model_posterior_predictive(
             alt["D"],
             alt["d"],
             n=len(indices),
+            fallback_initial=lambda alt=alt: truncated_eta_mean_from_alt_result(
+                alt
+            )[0],
             return_sampling_summary=True,
         )
         eta_sampling.append(
@@ -324,7 +331,12 @@ def sample_model_posterior_predictive(
             eta[draw_index] = curr_eta[local_index]
             signal_means[draw_index] = alt["W"] @ curr_eta[local_index]
 
-    effective_draws = _require_total_effective_draws(eta_sampling, n_draws)
+    sampling_quality = _summarize_total_effective_draws(
+        eta_sampling,
+        n_draws,
+    )
+    if require_full_eta_ess:
+        _require_total_effective_draws(eta_sampling, n_draws)
     means = means + signal_means
     y_tilde = means + rng.normal(scale=predictive_sd, size=means.shape)
     return {
@@ -338,7 +350,9 @@ def sample_model_posterior_predictive(
         "zeta": sampled_zeta,
         "delta": sampled_delta,
         "eta_sampling": eta_sampling,
-        "eta_effective_draws": effective_draws,
+        "eta_effective_draws": sampling_quality["effective_draws"],
+        "eta_raw_draws": sampling_quality["raw_draws"],
+        "eta_ess_requirement_met": sampling_quality["requirement_met"],
     }
 
 
@@ -355,6 +369,7 @@ def posterior_predictive_check(
     local_threshold=0.05,
     required_run_length=5,
     cov_case=1,
+    require_full_eta_ess=True,
 ):
     """Run global and wavelength-local posterior predictive checks."""
     if model not in {"selected", "M0", "M1"}:
@@ -373,6 +388,7 @@ def posterior_predictive_check(
         seed=seed,
         delta_grid=delta_grid,
         cov_case=cov_case,
+        require_full_eta_ess=require_full_eta_ess,
     )
     diagnostic = summarize_posterior_predictive(
         y,
@@ -393,6 +409,10 @@ def posterior_predictive_check(
             "eta_effective_draws": float(
                 sampled.get("eta_effective_draws", n_draws)
             ),
+            "eta_raw_draws": int(sampled.get("eta_raw_draws", n_draws)),
+            "eta_ess_requirement_met": bool(
+                sampled.get("eta_ess_requirement_met", True)
+            ),
         }
     )
     return {
@@ -411,6 +431,7 @@ def fit_and_check(
     n_ppc_draws=1000,
     ppc_seed=1,
     ppc_model="selected",
+    ppc_require_full_eta_ess=True,
     segment_labels=None,
     **fit_kwargs,
 ):
@@ -434,5 +455,6 @@ def fit_and_check(
         delta_grid=delta_grid,
         segment_labels=segment_labels,
         cov_case=fit_kwargs.get("cov_case", 1),
+        require_full_eta_ess=ppc_require_full_eta_ess,
     )
     return {"fit": fit_result, "diagnostics": diagnostics}

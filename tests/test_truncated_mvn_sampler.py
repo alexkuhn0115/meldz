@@ -6,6 +6,7 @@ import numpy as np
 from meldz.model import (
     _gibbs_effective_sample_size,
     _require_total_effective_draws,
+    _summarize_total_effective_draws,
     sample_truncated_mvn_linear,
 )
 
@@ -46,6 +47,27 @@ class TruncatedMvnSamplerTests(unittest.TestCase):
                 batch_size=1,
                 max_draws=1,
             )
+
+    def test_uses_feasible_initializer_when_rejection_finds_no_draw(self):
+        samples, sampling = sample_truncated_mvn_linear(
+            np.random.default_rng(17),
+            mean=np.array([-10.0]),
+            cov=np.array([[1.0]]),
+            D=np.array([[1.0]]),
+            d=np.array([0.0]),
+            n=20,
+            batch_size=1,
+            max_draws=1,
+            fallback_initial=np.array([0.1]),
+            gibbs_burnin=25,
+            return_sampling_summary=True,
+        )
+
+        self.assertEqual(samples.shape, (20, 1))
+        self.assertTrue(np.all(samples[:, 0] >= 0.0))
+        self.assertEqual(sampling["initialization"], "feasible_fallback")
+        self.assertEqual(sampling["n_burnin"], 25)
+        self.assertEqual(sampling["n_raw"], 20)
 
     def test_fallback_is_reproducible_and_satisfies_linear_constraints(self):
         kwargs = {
@@ -124,6 +146,16 @@ class TruncatedMvnSamplerTests(unittest.TestCase):
                 [{"effective_draws": 600.0}, {"effective_draws": 399.9}],
                 1000,
             )
+
+    def test_low_ess_can_be_reported_without_rejecting_draws(self):
+        result = _summarize_total_effective_draws(
+            [{"effective_draws": 399.9, "n_rejection": 0, "n_gibbs": 1000}],
+            1000,
+        )
+
+        self.assertEqual(result["effective_draws"], 399.9)
+        self.assertEqual(result["raw_draws"], 1000)
+        self.assertFalse(result["requirement_met"])
 
 
 if __name__ == "__main__":
