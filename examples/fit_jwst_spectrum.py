@@ -83,15 +83,6 @@ def parse_args():
     parser.add_argument("--n-parameter-draws", type=int, default=5000)
     parser.add_argument("--seed", type=int, default=20260617)
     parser.add_argument(
-        "--prior-prob-alt",
-        type=float,
-        default=0.1,
-        help=(
-            "Prior probability of the alternative/emission-line model used for "
-            "posterior odds reporting."
-        ),
-    )
-    parser.add_argument(
         "--output-dir",
         type=Path,
         default=ROOT / "outputs" / "jwst_fit",
@@ -127,16 +118,20 @@ def timed_step(rows, label):
     return Timer()
 
 
-def write_summary(result, out_dir, prior_prob_alt=0.1):
-    odds = meldz.posterior_odds_summary(result["log_BF"], prior_prob_alt=prior_prob_alt)
+def write_summary(result, out_dir):
     pd.DataFrame(
         [
             {
-                "log_BF": result["log_BF"],
-                "log_prior_odds_alt_vs_null": odds["log_prior_odds_alt_vs_null"],
-                "log_BF_detection_threshold": odds["log_BF_detection_threshold"],
-                "log_posterior_odds_alt_vs_null": odds["log_posterior_odds"],
-                "detected": odds["detected"],
+                "log_BF_smooth_only": result["log_BF"],
+                "log_BF_1_composite0": result["log_BF_1_composite0"],
+                "posterior_probability_m00": result["posterior_probability_m00"],
+                "posterior_probability_m01": result["posterior_probability_m01"],
+                "posterior_probability_m0": result["posterior_probability_m0"],
+                "posterior_probability_m1": result["posterior_probability_m1"],
+                "structured_detected": result["structured_detected"],
+                "high_confidence_structured": result[
+                    "high_confidence_structured"
+                ],
                 "zeta_hat": result["zeta_hat"],
                 "delta_hat": result["delta_hat"],
                 "sigma2": result["sigma2"],
@@ -204,7 +199,7 @@ def main():
 
     print("[2/6] Writing fit summaries...")
     with timed_step(timing_rows, "write fit summaries"):
-        write_summary(result, out_dir, prior_prob_alt=args.prior_prob_alt)
+        write_summary(result, out_dir)
 
     import matplotlib
 
@@ -221,8 +216,8 @@ def main():
         save_fig(fig, out_dir / "map_fit.png")
         plt.close(fig)
 
-    print("[4/6] Creating posterior-odds sensitivity plot...")
-    with timed_step(timing_rows, "posterior odds sensitivity"):
+    print("[4/6] Creating smooth-only posterior-odds sensitivity diagnostic...")
+    with timed_step(timing_rows, "smooth-only posterior odds sensitivity"):
         sensitivity = meldz.posterior_odds_sensitivity(result["log_BF"])
         sensitivity.to_csv(
             out_dir / "posterior_odds_sensitivity.csv",
@@ -231,7 +226,7 @@ def main():
         )
         fig, _ax = meldz.plot_posterior_odds_sensitivity(
             sensitivity,
-            default_prior_prob_alt=args.prior_prob_alt,
+            default_prior_prob_alt=0.1,
         )
         fig.savefig(out_dir / "posterior_odds_sensitivity.png", dpi=180, bbox_inches="tight")
         plt.close(fig)

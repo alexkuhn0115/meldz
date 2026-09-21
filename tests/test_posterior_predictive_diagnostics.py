@@ -299,6 +299,7 @@ class PosteriorPredictiveApiTest(unittest.TestCase):
     def test_selected_model_routes_at_log_nine_without_changing_fit(self):
         y, hyperparams, fit, delta_grid = PosteriorPredictiveSamplerTest.make_fit()
         threshold_fit = dict(fit)
+        threshold_fit.pop("structured_detected", None)
         threshold_fit["log_BF"] = float(np.log(9.0))
         original_log_bf = threshold_fit["log_BF"]
 
@@ -326,6 +327,23 @@ class PosteriorPredictiveApiTest(unittest.TestCase):
         self.assertGreaterEqual(alternative["summary"]["eta_effective_draws"], 4)
         self.assertEqual(null["summary"]["eta_effective_draws"], 4.0)
         self.assertEqual(threshold_fit["log_BF"], original_log_bf)
+
+    def test_composite_decision_overrides_large_smooth_only_bayes_factor(self):
+        y, hyperparams, fit, delta_grid = PosteriorPredictiveSamplerTest.make_fit()
+        composite_null = dict(fit)
+        composite_null["structured_detected"] = False
+        composite_null["log_BF"] = 1000.0
+
+        result = posterior_predictive_check(
+            y,
+            hyperparams,
+            composite_null,
+            n_draws=4,
+            seed=31,
+            delta_grid=delta_grid,
+        )
+
+        self.assertEqual(result["summary"]["selected_model"], "M0")
 
     def test_explicit_model_override_and_metadata(self):
         y, hyperparams, fit, delta_grid = PosteriorPredictiveSamplerTest.make_fit()

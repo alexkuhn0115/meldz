@@ -1,5 +1,7 @@
 import unittest
 from unittest.mock import patch
+from tempfile import TemporaryDirectory
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -17,6 +19,7 @@ from meldz.model_comparison import (
 )
 from meldz.model import get_active
 from meldz.presets import build_jwst_setup
+from examples.fit_jwst_spectrum import write_summary
 
 
 class ObservedSupportGridTest(unittest.TestCase):
@@ -274,6 +277,44 @@ class CompositeFitTest(unittest.TestCase):
 
     def test_top_level_fit_uses_the_composite_comparison(self):
         self.assertIs(meldz.fit, meldz.fit_composite_linedet)
+
+    def test_example_summary_reports_composite_decision_fields(self):
+        result = {
+            "log_BF": 3.0,
+            "log_BF_1_composite0": 1.0,
+            "posterior_probability_m00": 0.1,
+            "posterior_probability_m01": 0.2,
+            "posterior_probability_m0": 0.3,
+            "posterior_probability_m1": 0.7,
+            "structured_detected": True,
+            "high_confidence_structured": False,
+            "zeta_hat": 0.5,
+            "delta_hat": 1.0,
+            "sigma2": 0.5,
+            "sigma2_alt": 0.5,
+            "sigma2_null": 0.5,
+            "sigma2_convention": "shared_m1",
+            "sigma2_source": "provided",
+            "hpd_set": pd.DataFrame({"lower": [0.4], "upper": [0.6]}),
+            "zeta_posterior": pd.DataFrame(
+                {"zeta": [0.5], "post_weight": [1.0]}
+            ),
+        }
+        required = {
+            "log_BF_smooth_only",
+            "log_BF_1_composite0",
+            "posterior_probability_m00",
+            "posterior_probability_m01",
+            "posterior_probability_m1",
+            "structured_detected",
+            "high_confidence_structured",
+        }
+
+        with TemporaryDirectory() as temporary:
+            write_summary(result, Path(temporary))
+            columns = set(pd.read_csv(Path(temporary) / "fit_summary.csv").columns)
+
+        self.assertTrue(required.issubset(columns))
 
 
 if __name__ == "__main__":

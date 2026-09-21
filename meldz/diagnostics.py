@@ -13,12 +13,12 @@ from meldz.model import (
     compute_null_model,
     covariance_diag,
     estimate_delta_at_zeta,
-    fit_linedet_grid,
     make_alt_context,
     sample_posterior_predictive,
     sample_truncated_mvn_linear,
     truncated_eta_mean_from_alt_result,
 )
+from meldz.model_comparison import fit_composite_linedet
 
 
 def residual_discrepancies(residuals):
@@ -376,9 +376,12 @@ def posterior_predictive_check(
         raise ValueError("model must be 'selected', 'M0', or 'M1'")
     selected_model = model
     if selected_model == "selected":
-        selected_model = (
-            "M1" if float(fit_result["log_BF"]) >= float(np.log(9.0)) else "M0"
+        selected_alternative = (
+            bool(fit_result["structured_detected"])
+            if "structured_detected" in fit_result
+            else float(fit_result["log_BF"]) >= float(np.log(9.0))
         )
+        selected_model = "M1" if selected_alternative else "M0"
     sampled = sample_model_posterior_predictive(
         y,
         hyperparams,
@@ -438,7 +441,7 @@ def fit_and_check(
     """Fit a MELDz model and run its posterior predictive diagnostics."""
     if int(fit_kwargs.get("cov_case", 1)) != 1:
         raise ValueError("posterior predictive diagnostics support only cov_case=1")
-    fit_result = fit_linedet_grid(
+    fit_result = fit_composite_linedet(
         y,
         hyperparams,
         zeta_grid,
