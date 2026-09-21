@@ -12,6 +12,8 @@ import numpy as np
 import pandas as pd
 from scipy.special import logsumexp
 
+from meldz.model import fit_linedet_grid
+
 
 DEFAULT_NUISANCE_LOCATION_STEP_UM = 0.000375
 DEFAULT_COMPONENT_PRIORS = MappingProxyType(
@@ -414,3 +416,121 @@ def fit_one_nuisance_feature(
         "n_successful_rows": int(len(parameter_grid)),
         "runtime_seconds": float(time.perf_counter() - started),
     }
+
+
+def fit_composite_linedet(
+    y,
+    hyperparams,
+    zeta_grid,
+    delta_grid,
+    *,
+    component_priors=None,
+    nuisance_location_step_um=DEFAULT_NUISANCE_LOCATION_STEP_UM,
+    nuisance_amplitude_location=0.10,
+    nuisance_amplitude_scale=0.05,
+    structured_threshold=0.5,
+    high_confidence_threshold=0.9973,
+    **structured_fit_kwargs,
+):
+    """Fit the structured model against a smooth-or-one-feature null."""
+    requested_convention = structured_fit_kwargs.pop(
+        "sigma2_convention", "shared_m1"
+    )
+    if requested_convention != "shared_m1":
+        raise ValueError(
+            "the composite comparison requires sigma2_convention='shared_m1'"
+        )
+    if "sigma2_null" in structured_fit_kwargs:
+        raise ValueError(
+            "the composite comparison requires shared_m1 variance; "
+            "do not provide sigma2_null"
+        )
+    structured_threshold = float(structured_threshold)
+    high_confidence_threshold = float(high_confidence_threshold)
+    if not 0.0 < structured_threshold < high_confidence_threshold < 1.0:
+        raise ValueError(
+            "decision thresholds must satisfy 0 < structured_threshold < "
+            "high_confidence_threshold < 1"
+        )
+    priors = (
+        DEFAULT_COMPONENT_PRIORS
+        if component_priors is None
+        else component_priors
+    )
+
+    structured = fit_linedet_grid(
+        y,
+        hyperparams,
+        zeta_grid,
+        delta_grid,
+        sigma2_convention="shared_m1",
+        **structured_fit_kwargs,
+    )
+    nuisance = fit_one_nuisance_feature(
+        y,
+        hyperparams,
+        delta_grid=delta_grid,
+        sigma2=structured["sigma2_alt"],
+        expected_log_m00=structured["log_evidence_null"],
+        location_step_um=nuisance_location_step_um,
+        amplitude_location=nuisance_amplitude_location,
+        amplitude_scale=nuisance_amplitude_scale,
+        cov_case=structured_fit_kwargs.get("cov_case", 1),
+        n_jobs=structured_fit_kwargs.get("n_jobs", 1),
+        chunk_size=structured_fit_kwargs.get("chunk_size"),
+        mvn_cdf_options=structured_fit_kwargs.get("mvn_cdf_options"),
+        blas_threads=structured_fit_kwargs.get("blas_threads"),
+    )
+    log_evidences = {
+        "M00": float(nuisance["log_m00"]),
+        "M01": float(nuisance["log_m01"]),
+        "M1": float(structured["log_evidence_alt"]),
+    }
+    probabilities = component_posterior(log_evidences, priors)
+    prior_m0 = float(priors["M00"]) + float(priors["M01"])
+    log_evidence_m0_composite = float(
+        logsumexp(
+            [
+                log_evidences["M00"] + math.log(float(priors["M00"]) / prior_m0),
+                log_evidences["M01"] + math.log(float(priors["M01"]) / prior_m0),
+            ]
+        )
+    )
+    posterior_probability_m1 = probabilities["M1"]
+
+    result = dict(structured)
+    result.update(
+        {
+            "log_evidence_m00": log_evidences["M00"],
+            "log_evidence_m01": log_evidences["M01"],
+            "log_evidence_m1": log_evidences["M1"],
+            "log_evidence_m0_composite": log_evidence_m0_composite,
+            "log_BF_1_composite0": (
+                log_evidences["M1"] - log_evidence_m0_composite
+            ),
+            "posterior_probability_m00": probabilities["M00"],
+            "posterior_probability_m01": probabilities["M01"],
+            "posterior_probability_m0": (
+                probabilities["M00"] + probabilities["M01"]
+            ),
+            "posterior_probability_m1": posterior_probability_m1,
+            "structured_detected": (
+                posterior_probability_m1 > structured_threshold
+            ),
+            "high_confidence_structured": (
+                posterior_probability_m1 > high_confidence_threshold
+            ),
+            "nuisance_mu_hat": nuisance["mu_hat"],
+            "nuisance_delta_hat": nuisance["delta_hat"],
+            "nuisance_parameter_grid": nuisance["parameter_grid"],
+            "nuisance_mu_posterior": nuisance["mu_posterior"],
+            "nuisance_delta_posterior": nuisance["delta_posterior"],
+            "n_nuisance_parameter_rows": nuisance["n_parameter_rows"],
+            "n_nuisance_successful_rows": nuisance["n_successful_rows"],
+            "nuisance_runtime_seconds": nuisance["runtime_seconds"],
+            "component_priors": dict(priors),
+            "structured_threshold": structured_threshold,
+            "high_confidence_threshold": high_confidence_threshold,
+        }
+    )
+    return result

@@ -42,6 +42,7 @@ from meldz.diagnostics import (
     residual_discrepancies,
     summarize_posterior_predictive,
 )
+from meldz.model_comparison import fit_composite_linedet
 from meldz.plotting import (
     plot_fitted_spectrum,
     plot_eta_activation,
@@ -60,7 +61,7 @@ from meldz.presets import (
     build_jwst_setup,
 )
 
-fit = fit_linedet_grid
+fit = fit_composite_linedet
 
 __all__ = [
     "Hyperparams",
@@ -82,6 +83,7 @@ __all__ = [
     "evaluate_param_grid_rows",
     "fit",
     "fit_and_check",
+    "fit_composite_linedet",
     "fit_linedet_grid",
     "hpd_grid_multimodal",
     "load_prepared_spectrum",

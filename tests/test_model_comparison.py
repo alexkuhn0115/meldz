@@ -5,11 +5,13 @@ import numpy as np
 import pandas as pd
 from scipy.special import logsumexp
 
+import meldz
 from meldz.model_comparison import (
     DEFAULT_COMPONENT_PRIORS,
     DEFAULT_NUISANCE_LOCATION_STEP_UM,
     build_observed_location_grid,
     component_posterior,
+    fit_composite_linedet,
     fit_one_nuisance_feature,
     make_nuisance_hyperparams,
 )
@@ -188,6 +190,90 @@ class OneFeatureEvidenceTest(unittest.TestCase):
         self.assertAlmostEqual(
             float(serial["delta_posterior"].post_weight.sum()), 1.0, places=10
         )
+
+
+class CompositeFitTest(unittest.TestCase):
+    def setUp(self):
+        self.data = toy_spectrum()
+        self.setup = build_jwst_setup(
+            self.data,
+            zeta_grid=np.array([0.5]),
+            delta_grid=np.array([1.0, 1.5]),
+        )
+        self.y = self.data["flux"].to_numpy(float)
+
+    def test_fit_combines_components_and_preserves_conditional_redshift(self):
+        zeta_posterior = pd.DataFrame(
+            {"zeta": [0.5], "post_weight": [1.0]}
+        )
+        structured = {
+            "log_BF": 3.0,
+            "log_evidence_alt": -7.0,
+            "log_evidence_null": -10.0,
+            "sigma2_alt": 0.5,
+            "zeta_posterior": zeta_posterior,
+        }
+        nuisance = {
+            "log_m00": -10.0,
+            "log_m01": -8.0,
+            "mu_hat": 1.5,
+            "delta_hat": 1.0,
+            "parameter_grid": pd.DataFrame({"mu": [1.5]}),
+            "mu_posterior": pd.DataFrame({"mu": [1.5], "post_weight": [1.0]}),
+            "delta_posterior": pd.DataFrame(
+                {"delta": [1.0], "post_weight": [1.0]}
+            ),
+            "n_parameter_rows": 1,
+            "n_successful_rows": 1,
+            "runtime_seconds": 0.1,
+        }
+        with patch(
+            "meldz.model_comparison.fit_linedet_grid", return_value=structured
+        ) as structured_fit, patch(
+            "meldz.model_comparison.fit_one_nuisance_feature",
+            return_value=nuisance,
+        ) as nuisance_fit:
+            result = fit_composite_linedet(
+                self.y,
+                self.setup.hyperparams,
+                self.setup.zeta_grid,
+                self.setup.delta_grid,
+            )
+
+        self.assertEqual(result["log_evidence_m00"], -10.0)
+        self.assertEqual(result["log_evidence_m01"], -8.0)
+        self.assertEqual(result["log_evidence_m1"], -7.0)
+        self.assertAlmostEqual(
+            result["posterior_probability_m00"]
+            + result["posterior_probability_m01"]
+            + result["posterior_probability_m1"],
+            1.0,
+        )
+        self.assertIs(result["zeta_posterior"], zeta_posterior)
+        structured_fit.assert_called_once()
+        nuisance_fit.assert_called_once()
+
+    def test_fit_requires_shared_m1_variance(self):
+        with self.assertRaisesRegex(ValueError, "shared_m1"):
+            fit_composite_linedet(
+                self.y,
+                self.setup.hyperparams,
+                self.setup.zeta_grid,
+                self.setup.delta_grid,
+                sigma2_convention="model_specific",
+            )
+        with self.assertRaisesRegex(ValueError, "shared_m1"):
+            fit_composite_linedet(
+                self.y,
+                self.setup.hyperparams,
+                self.setup.zeta_grid,
+                self.setup.delta_grid,
+                sigma2=0.5,
+                sigma2_null=0.7,
+            )
+
+    def test_top_level_fit_uses_the_composite_comparison(self):
+        self.assertIs(meldz.fit, meldz.fit_composite_linedet)
 
 
 if __name__ == "__main__":
