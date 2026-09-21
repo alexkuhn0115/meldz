@@ -155,6 +155,11 @@ submitted manuscript specification
 remains available explicitly as `meldz.build_legacy_jwst_setup` for parity
 checks and sensitivity analyses.
 
+The standard high-level comparison uses component priors
+`P(M00)=0.80`, `P(M01)=0.10`, and `P(M1)=0.10`. The free wavelength under
+`M01` is uniform over observed support and uses midpoint quadrature with a
+default `0.000375`-micrometer spacing.
+
 The defaults should not yet be read as instrument-general. Other instruments,
 or substantially different JWST preprocessing choices, may require different
 wavelength support, missing interval definitions, line lists, background bases,
@@ -195,20 +200,25 @@ wavelength. Each interval must contain observations. A single interval handles
 continuous coverage; any subset of disjoint intervals handles fewer grisms or
 other missing detector regions without changing `meldz.fit`.
 
-By default, MELDz estimates the additive `sigma2` separately under the null
-and alternative models. The alternative estimate uses deterministic
-redshift multi-start optimization, whereas the null estimate is a bounded
-one-dimensional optimization. Use `sigma2_convention="shared_m1"` for the
-submitted convention that estimates `sigma2` under the alternative and reuses
-it under the null. An explicit `sigma2=` value is reused under both models
-unless `sigma2_null=` is also supplied.
+`meldz.fit` is the standard composite comparison and is an alias for
+`meldz.fit_composite_linedet`. It estimates the additive `sigma2` under `M1`
+and reuses that plug-in value under `M00` and `M01`. The returned
+`posterior_probability_m1` drives the standard decisions: greater than `0.5`
+for a structured detection and greater than `0.9973` for a high-confidence
+structured detection.
+
+Call `meldz.fit_linedet_grid` explicitly for the historical
+structured-versus-smooth-only calculation, including model-specific variance
+experiments. Its `log_BF` remains available in composite results as a
+smooth-only diagnostic but does not define the standard decision.
 
 ## Outputs
 
 The result includes:
 
-- log Bayes factor;
-- alternative and null log evidences;
+- component evidences and posterior probabilities for `M00`, `M01`, and `M1`;
+- the composite-null Bayes factor and decision indicators;
+- the historical smooth-only log Bayes factor as a diagnostic;
 - redshift posterior;
 - HPD set;
 - fitted line width;
@@ -235,8 +245,10 @@ fig, ax = meldz.plot_posterior_predictive(predictive)
 ```
 
 The goodness-of-fit interface adds global and wavelength-local diagnostics to
-these predictive draws. It checks the alternative model when
-`log_BF >= log(9)` and the null model otherwise:
+these predictive draws. For a composite result, it checks `M1` when
+`structured_detected` is true and the smooth member of the null otherwise.
+Legacy smooth-only result dictionaries retain the historical `log_BF` routing
+fallback:
 
 ```python
 diagnostics = meldz.posterior_predictive_check(

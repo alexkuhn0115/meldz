@@ -3,10 +3,12 @@
 Multiple Emission Line Detection and Redshift Inference.
 
 `meldz` is a Bayesian method and Python package for simultaneous emission-line
-detection and redshift inference from JWST spectra. The current implementation
-focuses on the manuscript model: grid evaluation over redshift and line width
-with the line-intensity parameters
-marginalized analytically under a joint truncated-normal prior.
+detection and redshift inference from JWST spectra. Its standard comparison
+distinguishes a structured common-redshift line system from a composite null
+containing either a smooth background or one positive feature at a free
+observed wavelength. Conditional on the structured model, MELDz evaluates a
+redshift and line-width grid and marginalizes line intensities analytically
+under a joint truncated-normal prior.
 
 The Python package name is `meldz` to avoid conflicts with existing Python
 packages named `meld` while keeping the project name MELDz.
@@ -224,22 +226,30 @@ result = meldz.fit(
 )
 ```
 
-`result` is a dictionary containing the log Bayes factor, redshift posterior,
-HPD set, fitted line width, background summaries, and line-intensity summaries.
-By default, `meldz.fit` estimates `sigma2` separately under the alternative
-and null models. The alternative estimate uses deterministic redshift
-multi-start optimization; the null estimate uses bounded scalar optimization.
-The result records `sigma2_alt`, `sigma2_null`, and `sigma2_convention`, while
-`sigma2` remains an alias for `sigma2_alt`. Use
-`sigma2_convention="shared_m1"` to reproduce the submitted convention that
-reuses the alternative-model estimate under both models. Supplying `sigma2=`
-explicitly also reuses that value unless `sigma2_null=` is supplied.
+`meldz.fit` is an alias for `fit_composite_linedet`. It compares `M1`, the
+structured common-redshift model, with `M0 = M00 \cup M01`, where `M00` is the
+smooth background and `M01` adds one positive free-wavelength feature. The
+default prior probabilities are `(0.80, 0.10, 0.10)` for `(M00, M01, M1)`,
+and nuisance wavelength is integrated uniformly over observed support at a
+default spacing of `0.000375` micrometers. All three components reuse the
+plug-in `sigma2` estimated under `M1`.
+
+The result reports `posterior_probability_m1`, the component probabilities,
+the composite-null Bayes factor, decision indicators, nuisance-feature
+summaries, and the usual structured-model fit products. The redshift
+posterior, MAP, and HPD set remain conditional on `M1`; they are not averaged
+with a pseudo-redshift under the null. `log_BF` is retained as the historical
+structured-versus-smooth-only diagnostic and is written by the example as
+`log_BF_smooth_only`; it is not the default detection statistic.
+
+For compatibility or sensitivity analysis, call `fit_linedet_grid` explicitly.
+That lower-level routine preserves the previous smooth-only comparison and its
+model-specific-variance options.
 The default HPD mass is the two-sided normal three-sigma convention,
 `2 * Phi(3) - 1 = 0.9973002039367398`.
 
-Posterior model odds can be computed from the Bayes factor and a chosen prior
-signal probability. For example, the current JWST working prior
-`P(signal) = 0.1` implies a log-BF detection threshold of `log(0.9 / 0.1)`:
+Posterior-odds sensitivity for the historical smooth-only comparison remains
+available as an explicit diagnostic:
 
 ```python
 odds = meldz.posterior_odds_summary(result["log_BF"], prior_prob_alt=0.1)
