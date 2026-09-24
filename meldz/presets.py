@@ -7,6 +7,10 @@ import numpy as np
 import pandas as pd
 
 from meldz.model import Hyperparams, SUBMITTED_MINIMUM_RATIO_CONSTRAINTS
+from meldz.quadrature import (
+    uniform_gauss_legendre_rule,
+    validated_quadrature_weights,
+)
 
 
 JWST_LINE_TABLE = pd.DataFrame(
@@ -241,7 +245,12 @@ JWST_MISSING_INTERVALS = np.array(
     ],
     dtype=float,
 )
-JWST_DELTA_GRID = np.array([1.0, 1.5, 2.0, 2.5, 3.0])
+LEGACY_JWST_DELTA_GRID = np.array([1.0, 1.5, 2.0, 2.5, 3.0])
+JWST_DELTA_GRID, JWST_DELTA_PRIOR_WEIGHTS = uniform_gauss_legendre_rule(
+    lower=1.0,
+    upper=3.0,
+    order=5,
+)
 JWST_ZETA_RESOLUTION = 0.001
 JWST_ZETA_GRID = np.round(np.arange(0.001, 4.0, JWST_ZETA_RESOLUTION), 3)
 REVISION_ZETA_MAX = 4.0
@@ -258,6 +267,7 @@ class JWSTSetup:
     hyperparams: Hyperparams
     zeta_grid: np.ndarray
     delta_grid: np.ndarray
+    delta_prior_weights: np.ndarray
     zeta_resolution: float
 
 
@@ -302,6 +312,7 @@ def build_legacy_jwst_setup(
     *,
     zeta_grid=None,
     delta_grid=None,
+    delta_prior_weights=None,
     zeta_resolution=JWST_ZETA_RESOLUTION,
 ):
     """Build the model setup used for the originally submitted manuscript."""
@@ -357,10 +368,19 @@ def build_legacy_jwst_setup(
         b2_vec=line_priors["b2"].to_numpy(float),
         minimum_ratio_constraints=SUBMITTED_MINIMUM_RATIO_CONSTRAINTS,
     )
+    resolved_delta_grid = np.asarray(
+        LEGACY_JWST_DELTA_GRID if delta_grid is None else delta_grid,
+        dtype=float,
+    )
+    resolved_delta_weights = validated_quadrature_weights(
+        resolved_delta_grid,
+        delta_prior_weights,
+    )
     return JWSTSetup(
         hyperparams=hyperparams,
         zeta_grid=np.asarray(JWST_ZETA_GRID if zeta_grid is None else zeta_grid, dtype=float),
-        delta_grid=np.asarray(JWST_DELTA_GRID if delta_grid is None else delta_grid, dtype=float),
+        delta_grid=resolved_delta_grid,
+        delta_prior_weights=resolved_delta_weights,
         zeta_resolution=float(zeta_resolution),
     )
 
@@ -376,13 +396,19 @@ def _build_configurable_jwst_setup(
     strong_scale=PASSAGE_STRONG_SCALE,
     zeta_grid=None,
     delta_grid=None,
+    delta_prior_weights=None,
     zeta_resolution=JWST_ZETA_RESOLUTION,
 ):
     """Build the PASSAGE-informed prior-sensitivity specification."""
+    if delta_grid is None:
+        delta_grid = JWST_DELTA_GRID
+        if delta_prior_weights is None:
+            delta_prior_weights = JWST_DELTA_PRIOR_WEIGHTS
     setup = build_legacy_jwst_setup(
         data,
         zeta_grid=REVISION_ZETA_GRID if zeta_grid is None else zeta_grid,
         delta_grid=delta_grid,
+        delta_prior_weights=delta_prior_weights,
         zeta_resolution=zeta_resolution,
     )
     if line_inventory not in PASSAGE_LINE_INVENTORIES:
@@ -545,6 +571,7 @@ def build_jwst_setup(
     strong_scale=PASSAGE_STRONG_SCALE,
     zeta_grid=None,
     delta_grid=None,
+    delta_prior_weights=None,
     zeta_resolution=JWST_ZETA_RESOLUTION,
 ):
     """Build the frozen revision-default JWST model setup.
@@ -572,5 +599,6 @@ def build_jwst_setup(
         strong_scale=strong_scale,
         zeta_grid=zeta_grid,
         delta_grid=delta_grid,
+        delta_prior_weights=delta_prior_weights,
         zeta_resolution=zeta_resolution,
     )

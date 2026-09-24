@@ -179,6 +179,7 @@ class JWSTSetupTests(unittest.TestCase):
     def test_fit_jwst_spectrum_example_writes_posterior_odds_outputs(self):
         script = (ROOT / "examples" / "fit_jwst_spectrum.py").read_text()
 
+        self.assertIn("delta_prior_weights=setup.delta_prior_weights", script)
         self.assertIn("posterior_odds_sensitivity.csv", script)
         self.assertIn("posterior_odds_sensitivity.png", script)
         self.assertIn("plot_posterior_odds_sensitivity", script)
@@ -195,6 +196,7 @@ class JWSTSetupTests(unittest.TestCase):
         self.assertIn("posterior_odds_sensitivity", source)
         self.assertIn("plot_posterior_odds_sensitivity", source)
         self.assertIn("active_line_intensities", source)
+        self.assertIn("delta_prior_weights=setup.delta_prior_weights", source)
         self.assertNotIn("from meldz.model import get_active", source)
 
     def test_public_jwst_setup_matches_r_parity_hyperparams(self):
@@ -249,7 +251,14 @@ class JWSTSetupTests(unittest.TestCase):
                 basis = make_background_basis(got.lambdas, got.n_bases, got.degree)
                 np.testing.assert_allclose(basis, expected_basis, rtol=1e-10, atol=1e-10)
 
-                np.testing.assert_allclose(setup.delta_grid, [1.0, 1.5, 2.0, 2.5, 3.0])
+                np.testing.assert_allclose(
+                    setup.delta_grid,
+                    [1.0, 1.5, 2.0, 2.5, 3.0],
+                )
+                np.testing.assert_allclose(
+                    setup.delta_prior_weights,
+                    np.full(5, 0.2),
+                )
                 self.assertEqual(setup.zeta_resolution, 0.001)
                 self.assertEqual(setup.zeta_grid[0], 0.001)
                 self.assertEqual(setup.zeta_grid[-1], 3.999)
@@ -268,6 +277,26 @@ class JWSTSetupTests(unittest.TestCase):
             data,
             observed_intervals=[(1.0, 1.1)],
         )
+
+        self.assertAlmostEqual(float(setup.delta_prior_weights.sum()), 1.0)
+
+    def test_custom_line_width_grid_defaults_to_equal_weights(self):
+        data = pd.DataFrame(
+            {
+                "wavelength": [1.0, 1.1],
+                "flux": [0.0, 1.0],
+                "err": [0.2, 0.3],
+            }
+        )
+
+        setup = meldz.build_jwst_setup(
+            data,
+            observed_intervals=[(1.0, 1.1)],
+            delta_grid=[1.0, 2.0, 3.0],
+        )
+
+        np.testing.assert_allclose(setup.delta_grid, [1.0, 2.0, 3.0])
+        np.testing.assert_allclose(setup.delta_prior_weights, [1 / 3, 1 / 3, 1 / 3])
 
         np.testing.assert_allclose(setup.hyperparams.err, [0.2, 0.3])
 

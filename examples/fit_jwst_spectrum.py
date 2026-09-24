@@ -191,6 +191,7 @@ def main():
             setup.hyperparams,
             zeta_grid=zeta_grid,
             delta_grid=setup.delta_grid,
+            delta_prior_weights=setup.delta_prior_weights,
             zeta_resolution=setup.zeta_resolution,
             eta_moment_backend="truncnorm-package",
             n_jobs=n_jobs,

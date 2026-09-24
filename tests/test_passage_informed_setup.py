@@ -63,7 +63,13 @@ class PassageInformedSetupTests(unittest.TestCase):
         self.assertEqual(hp.zmin, 0.0)
         self.assertEqual(hp.zmax, 4.0)
         self.assertEqual((hp.a4, hp.b4), (3.0, 3.0))
-        np.testing.assert_allclose(setup.delta_grid, [1.0, 1.5, 2.0, 2.5, 3.0])
+        expected_nodes, expected_weights = meldz.uniform_gauss_legendre_rule(
+            lower=1.0,
+            upper=3.0,
+            order=5,
+        )
+        np.testing.assert_allclose(setup.delta_grid, expected_nodes)
+        np.testing.assert_allclose(setup.delta_prior_weights, expected_weights)
 
         idx = {
             (name, round(wave, 7)): i
@@ -77,7 +83,10 @@ class PassageInformedSetupTests(unittest.TestCase):
         self.assertAlmostEqual(hp.b2_vec[hbeta], 0.025)
 
     def test_legacy_setup_reproduces_pre_revision_specification(self):
-        hp = meldz.build_legacy_jwst_setup(self.data).hyperparams
+        setup = meldz.build_legacy_jwst_setup(self.data)
+        hp = setup.hyperparams
+        np.testing.assert_allclose(setup.delta_grid, [1.0, 1.5, 2.0, 2.5, 3.0])
+        np.testing.assert_allclose(setup.delta_prior_weights, np.full(5, 0.2))
         np.testing.assert_allclose(hp.eta_fac[[1, 5, 9, 11]], [1.0, 2.98, 1.355, 2.5])
         np.testing.assert_allclose(hp.a2_vec[[4, 5, 6]], [0.2, 0.596, 0.2])
 
