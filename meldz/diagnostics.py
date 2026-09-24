@@ -181,6 +181,7 @@ def sample_model_posterior_predictive(
     n_draws=1000,
     seed=1,
     delta_grid=None,
+    delta_prior_weights=None,
     cov_case=1,
     require_full_eta_ess=True,
 ):
@@ -283,6 +284,7 @@ def sample_model_posterior_predictive(
             delta_grid=delta_grid,
             null_model=null_model,
             sigma2=sigma2,
+            delta_prior_weights=delta_prior_weights,
         )
         sampled_delta[indices] = rng.choice(
             delta_grid,
@@ -365,6 +367,7 @@ def posterior_predictive_check(
     n_draws=1000,
     seed=1,
     delta_grid=None,
+    delta_prior_weights=None,
     segment_labels=None,
     local_threshold=0.05,
     required_run_length=5,
@@ -390,6 +393,7 @@ def posterior_predictive_check(
         n_draws=n_draws,
         seed=seed,
         delta_grid=delta_grid,
+        delta_prior_weights=delta_prior_weights,
         cov_case=cov_case,
         require_full_eta_ess=require_full_eta_ess,
     )
@@ -456,6 +460,7 @@ def fit_and_check(
         n_draws=n_ppc_draws,
         seed=ppc_seed,
         delta_grid=delta_grid,
+        delta_prior_weights=fit_kwargs.get("delta_prior_weights"),
         segment_labels=segment_labels,
         cov_case=fit_kwargs.get("cov_case", 1),
         require_full_eta_ess=ppc_require_full_eta_ess,

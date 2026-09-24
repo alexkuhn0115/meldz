@@ -13,6 +13,7 @@ import pandas as pd
 from scipy.special import logsumexp
 
 from meldz.model import fit_linedet_grid
+from meldz.quadrature import validated_quadrature_weights
 
 
 DEFAULT_NUISANCE_LOCATION_STEP_UM = 0.000375
@@ -241,6 +242,7 @@ def fit_one_nuisance_feature(
     hyperparams,
     *,
     delta_grid,
+    delta_prior_weights=None,
     sigma2,
     location_step_um=DEFAULT_NUISANCE_LOCATION_STEP_UM,
     amplitude_location=0.10,
@@ -259,6 +261,9 @@ def fit_one_nuisance_feature(
     y = np.asarray(y, dtype=float).reshape(-1)
     wavelength = np.asarray(hyperparams.lambdas, dtype=float).reshape(-1)
     delta_grid = np.asarray(delta_grid, dtype=float).reshape(-1)
+    delta_prior_weights = validated_quadrature_weights(
+        delta_grid, delta_prior_weights
+    )
     sigma2 = float(sigma2)
     n_jobs = int(n_jobs)
     cov_case = int(cov_case)
@@ -308,9 +313,12 @@ def fit_one_nuisance_feature(
             "cell_width": float(location.cell_width),
             "prior_weight": float(location.prior_weight),
             "delta": float(delta),
+            "delta_prior_weight": float(delta_prior_weight),
         }
         for location in location_grid.itertuples(index=False)
-        for delta in delta_grid
+        for delta, delta_prior_weight in zip(
+            delta_grid, delta_prior_weights
+        )
     ]
     resolved_chunk_size = (
         max(1, int(math.ceil(len(rows) / n_jobs)))
@@ -359,7 +367,7 @@ def fit_one_nuisance_feature(
     parameter_grid["log_joint"] = (
         parameter_grid["loge"].to_numpy(float)
         + np.log(parameter_grid["prior_weight"].to_numpy(float))
-        - math.log(delta_grid.size)
+        + np.log(parameter_grid["delta_prior_weight"].to_numpy(float))
     )
     log_m01 = float(logsumexp(parameter_grid["log_joint"].to_numpy(float)))
     if not math.isfinite(log_m01):
@@ -401,7 +409,10 @@ def fit_one_nuisance_feature(
         mu_posterior.loc[mu_posterior["log_post_density"].idxmax(), "mu"]
     )
     delta_hat = float(
-        delta_posterior.loc[delta_posterior["post_weight"].idxmax(), "delta"]
+        np.sum(
+            delta_posterior["delta"].to_numpy(float)
+            * delta_posterior["post_weight"].to_numpy(float)
+        )
     )
     return {
         "sigma2": sigma2,
@@ -409,6 +420,8 @@ def fit_one_nuisance_feature(
         "log_m01": log_m01,
         "mu_hat": mu_hat,
         "delta_hat": delta_hat,
+        "delta_grid": delta_grid.copy(),
+        "delta_prior_weights": delta_prior_weights.copy(),
         "parameter_grid": parameter_grid,
         "mu_posterior": mu_posterior,
         "delta_posterior": delta_posterior,
@@ -424,6 +437,7 @@ def fit_composite_linedet(
     zeta_grid,
     delta_grid,
     *,
+    delta_prior_weights=None,
     component_priors=None,
     nuisance_location_step_um=DEFAULT_NUISANCE_LOCATION_STEP_UM,
     nuisance_amplitude_location=0.10,
@@ -463,6 +477,7 @@ def fit_composite_linedet(
         hyperparams,
         zeta_grid,
         delta_grid,
+        delta_prior_weights=delta_prior_weights,
         sigma2_convention="shared_m1",
         **structured_fit_kwargs,
     )
@@ -470,6 +485,7 @@ def fit_composite_linedet(
         y,
         hyperparams,
         delta_grid=delta_grid,
+        delta_prior_weights=delta_prior_weights,
         sigma2=structured["sigma2_alt"],
         expected_log_m00=structured["log_evidence_null"],
         location_step_um=nuisance_location_step_um,

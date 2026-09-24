@@ -43,6 +43,7 @@ from meldz.diagnostics import (
     summarize_posterior_predictive,
 )
 from meldz.model_comparison import fit_composite_linedet
+from meldz.quadrature import uniform_gauss_legendre_rule
 from meldz.plotting import (
     plot_fitted_spectrum,
     plot_eta_activation,
@@ -115,4 +116,5 @@ __all__ = [
     "summarize_param_grid",
     "summarize_posterior_predictive",
     "truncated_mvn_mean",
+    "uniform_gauss_legendre_rule",
 ]

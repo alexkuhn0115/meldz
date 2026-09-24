@@ -143,6 +143,7 @@ class OneFeatureEvidenceTest(unittest.TestCase):
             }
         )
         delta_grid = np.array([1.0, 2.0])
+        delta_weights = np.array([0.8, 0.2])
         with patch(
             "meldz.model.compute_null_model",
             return_value={"log_evidence_null": -3.0},
@@ -155,6 +156,7 @@ class OneFeatureEvidenceTest(unittest.TestCase):
                 np.zeros(4),
                 hyperparams,
                 delta_grid=delta_grid,
+                delta_prior_weights=delta_weights,
                 sigma2=0.75,
                 location_step_um=0.2,
                 n_jobs=1,
@@ -162,9 +164,14 @@ class OneFeatureEvidenceTest(unittest.TestCase):
 
         grid = build_observed_location_grid(wavelength, step_um=0.2)
         expected_terms = [
-            float(row.mu + delta + np.log(row.prior_weight) - np.log(2.0))
+            float(
+                row.mu
+                + delta
+                + np.log(row.prior_weight)
+                + np.log(delta_weight)
+            )
             for row in grid.itertuples(index=False)
-            for delta in delta_grid
+            for delta, delta_weight in zip(delta_grid, delta_weights)
         ]
         self.assertAlmostEqual(fitted["log_m01"], float(logsumexp(expected_terms)))
         self.assertEqual(len(calls), len(grid) * len(delta_grid))
@@ -241,6 +248,7 @@ class CompositeFitTest(unittest.TestCase):
                 self.setup.hyperparams,
                 self.setup.zeta_grid,
                 self.setup.delta_grid,
+                delta_prior_weights=np.array([0.8, 0.2]),
             )
 
         self.assertEqual(result["log_evidence_m00"], -10.0)
@@ -255,6 +263,14 @@ class CompositeFitTest(unittest.TestCase):
         self.assertIs(result["zeta_posterior"], zeta_posterior)
         structured_fit.assert_called_once()
         nuisance_fit.assert_called_once()
+        np.testing.assert_allclose(
+            structured_fit.call_args.kwargs["delta_prior_weights"],
+            [0.8, 0.2],
+        )
+        np.testing.assert_allclose(
+            nuisance_fit.call_args.kwargs["delta_prior_weights"],
+            [0.8, 0.2],
+        )
 
     def test_fit_requires_shared_m1_variance(self):
         with self.assertRaisesRegex(ValueError, "shared_m1"):

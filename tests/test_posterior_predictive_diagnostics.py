@@ -134,6 +134,7 @@ class PosteriorPredictiveSamplerTest(unittest.TestCase):
             sigma2=0.04,
             zeta_resolution=0.02,
             n_jobs=1,
+            delta_prior_weights=np.array([0.8, 0.2]),
         )
         return y, hyperparams, fit, delta_grid
 
@@ -198,6 +199,9 @@ class PosteriorPredictiveSamplerTest(unittest.TestCase):
     def test_alternative_sampler_accepts_full_and_reconstructed_fit(self):
         y, hyperparams, fit, delta_grid = self.make_fit()
 
+        np.testing.assert_allclose(fit["delta_grid"], delta_grid)
+        np.testing.assert_allclose(fit["delta_prior_weights"], [0.8, 0.2])
+
         full = sample_model_posterior_predictive(
             y,
             hyperparams,
@@ -219,6 +223,7 @@ class PosteriorPredictiveSamplerTest(unittest.TestCase):
             n_draws=16,
             seed=23,
             delta_grid=delta_grid,
+            delta_prior_weights=np.array([0.8, 0.2]),
         )
 
         self.assertEqual(full["m"].shape, (16, y.size))

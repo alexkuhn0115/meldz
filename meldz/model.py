@@ -10,6 +10,8 @@ from scipy.optimize import minimize, minimize_scalar
 from scipy.special import expit, logsumexp
 from scipy.stats import beta, multivariate_normal, norm, truncnorm as scipy_truncnorm
 
+from meldz.quadrature import validated_quadrature_weights
+
 
 R_MVN_CDF_OPTIONS = {"maxpts": 25000, "abseps": 1.0e-3, "releps": 0.0}
 STRICT_MVN_CDF_OPTIONS = {"maxpts": 1000000, "abseps": 1.0e-10, "releps": 1.0e-10}
@@ -1299,12 +1301,19 @@ def _evaluate_param_grid_rows_serial(
     sigma2,
     zeta_resolution,
     delta_prior_values,
+    delta_prior_weights,
     alt_context,
     mvn_cdf_options,
 ):
     grid = grid[["zeta", "delta"]].copy()
     delta_prior_values = np.asarray(delta_prior_values, dtype=float)
-    log_delta_prior = -np.log(delta_prior_values.size)
+    delta_prior_weights = validated_quadrature_weights(
+        delta_prior_values, delta_prior_weights
+    )
+    log_delta_prior = {
+        float(delta): float(np.log(weight))
+        for delta, weight in zip(delta_prior_values, delta_prior_weights)
+    }
 
     rows = []
     for row in grid.itertuples(index=False):
@@ -1334,7 +1343,7 @@ def _evaluate_param_grid_rows_serial(
             log_joint = (
                 loge
                 + log_prior_zeta
-                + log_delta_prior
+                + log_delta_prior[float(row.delta)]
                 + np.log(zeta_resolution)
             )
         rows.append(
@@ -1343,7 +1352,7 @@ def _evaluate_param_grid_rows_serial(
                 "delta": float(row.delta),
                 "loge": loge,
                 "log_prior_zeta": log_prior_zeta,
-                "log_prior_delta": log_delta_prior,
+                "log_prior_delta": log_delta_prior[float(row.delta)],
                 "log_joint": float(log_joint),
             }
         )
@@ -1372,6 +1381,7 @@ def evaluate_param_grid_rows(
     sigma2,
     zeta_resolution,
     delta_prior_values,
+    delta_prior_weights=None,
     n_jobs=1,
     chunk_size=None,
     mvn_cdf_options=None,
@@ -1390,6 +1400,7 @@ def evaluate_param_grid_rows(
             sigma2,
             zeta_resolution,
             delta_prior_values,
+            delta_prior_weights,
             alt_context,
             mvn_cdf_options,
         )
@@ -1414,6 +1425,7 @@ def evaluate_param_grid_rows(
             sigma2,
             zeta_resolution,
             delta_prior_values,
+            delta_prior_weights,
             alt_context,
             mvn_cdf_options,
         )
@@ -1435,8 +1447,12 @@ def estimate_delta_at_zeta(
     delta_grid,
     null_model,
     sigma2,
+    delta_prior_weights=None,
 ):
     delta_grid = np.asarray(delta_grid, dtype=float)
+    delta_prior_weights = validated_quadrature_weights(
+        delta_grid, delta_prior_weights
+    )
     loge_values = []
     results = []
     for delta in delta_grid:
@@ -1453,7 +1469,8 @@ def estimate_delta_at_zeta(
         loge_values.append(loge if np.isfinite(loge) else -np.inf)
 
     loge_values = np.asarray(loge_values, dtype=float)
-    delta_weights = np.exp(loge_values - logsumexp(loge_values))
+    log_weights = loge_values + np.log(delta_prior_weights)
+    delta_weights = np.exp(log_weights - logsumexp(log_weights))
     delta_hat = float(np.sum(delta_grid * delta_weights))
 
     return {
@@ -1494,6 +1511,7 @@ def estimate_eta_at_zeta(
     null_model,
     sigma2,
     eta_moment_backend="auto",
+    delta_prior_weights=None,
 ):
     delta_summary = estimate_delta_at_zeta(
         y,
@@ -1502,6 +1520,7 @@ def estimate_eta_at_zeta(
         delta_grid=delta_grid,
         null_model=null_model,
         sigma2=sigma2,
+        delta_prior_weights=delta_prior_weights,
     )
 
     eta_means = {}
@@ -1547,6 +1566,7 @@ def fit_linedet_grid(
     sigma2_null=None,
     sigma2_convention="model_specific",
     sigma2_lower_bound=0.0,
+    delta_prior_weights=None,
 ):
     blas_threads = _resolve_parallel_blas_threads(n_jobs, blas_threads)
     if sigma2_convention not in {"model_specific", "shared_m1"}:
@@ -1585,6 +1605,9 @@ def fit_linedet_grid(
 
     zeta_grid = np.asarray(zeta_grid, dtype=float)
     delta_grid = np.asarray(delta_grid, dtype=float)
+    delta_prior_weights = validated_quadrature_weights(
+        delta_grid, delta_prior_weights
+    )
     param_grid = pd.DataFrame(
         [(zeta, delta) for zeta in zeta_grid for delta in delta_grid],
         columns=["zeta", "delta"],
@@ -1613,6 +1636,7 @@ def fit_linedet_grid(
         sigma2=sigma2_alt,
         zeta_resolution=zeta_resolution,
         delta_prior_values=delta_grid,
+        delta_prior_weights=delta_prior_weights,
         n_jobs=n_jobs,
         chunk_size=chunk_size,
         mvn_cdf_options=mvn_cdf_options,
@@ -1633,6 +1657,7 @@ def fit_linedet_grid(
         delta_grid=delta_grid,
         null_model=alt_model,
         sigma2=sigma2_alt,
+        delta_prior_weights=delta_prior_weights,
     )
     fit_point = compute_alt_loge_point(
         y,
@@ -1655,6 +1680,7 @@ def fit_linedet_grid(
         null_model=alt_model,
         sigma2=sigma2_alt,
         eta_moment_backend=eta_moment_backend,
+        delta_prior_weights=delta_prior_weights,
     )
 
     return {
@@ -1666,6 +1692,8 @@ def fit_linedet_grid(
         "hpd_set": hpd_set,
         "delta_hat": delta_summary["delta_hat"],
         "delta_weights": delta_summary["delta_weights"],
+        "delta_grid": delta_grid.copy(),
+        "delta_prior_weights": delta_prior_weights.copy(),
         "alpha_hat": background["alpha_hat"],
         "alpha_var": background["alpha_var"],
         "beta_hat": background["beta_hat"],
