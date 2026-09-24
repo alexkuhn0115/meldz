@@ -8,7 +8,7 @@ import pandas as pd
 
 from meldz.model import Hyperparams, SUBMITTED_MINIMUM_RATIO_CONSTRAINTS
 from meldz.quadrature import (
-    uniform_gauss_legendre_rule,
+    uniform_midpoint_rule,
     validated_quadrature_weights,
 )
 
@@ -246,10 +246,10 @@ JWST_MISSING_INTERVALS = np.array(
     dtype=float,
 )
 LEGACY_JWST_DELTA_GRID = np.array([1.0, 1.5, 2.0, 2.5, 3.0])
-JWST_DELTA_GRID, JWST_DELTA_PRIOR_WEIGHTS = uniform_gauss_legendre_rule(
+JWST_DELTA_GRID, JWST_DELTA_PRIOR_WEIGHTS = uniform_midpoint_rule(
     lower=1.0,
     upper=3.0,
-    order=5,
+    cells=5,
 )
 JWST_ZETA_RESOLUTION = 0.001
 JWST_ZETA_GRID = np.round(np.arange(0.001, 4.0, JWST_ZETA_RESOLUTION), 3)

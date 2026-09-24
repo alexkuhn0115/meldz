@@ -40,6 +40,30 @@ class UniformGaussLegendreRuleTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     meldz.uniform_gauss_legendre_rule(**keywords)
 
+
+class UniformMidpointRuleTest(unittest.TestCase):
+    def test_five_cell_rule_matches_uniform_cell_midpoints(self):
+        nodes, weights = meldz.uniform_midpoint_rule(
+            lower=1.0,
+            upper=3.0,
+            cells=5,
+        )
+
+        np.testing.assert_allclose(nodes, [1.2, 1.6, 2.0, 2.4, 2.8])
+        np.testing.assert_allclose(weights, np.full(5, 0.2))
+
+    def test_rule_rejects_invalid_arguments(self):
+        for keywords in (
+            {"lower": 1.0, "upper": 1.0, "cells": 5},
+            {"lower": 3.0, "upper": 1.0, "cells": 5},
+            {"lower": 1.0, "upper": 3.0, "cells": 0},
+            {"lower": 1.0, "upper": 3.0, "cells": 2.5},
+            {"lower": np.nan, "upper": 3.0, "cells": 5},
+        ):
+            with self.subTest(keywords=keywords):
+                with self.assertRaises(ValueError):
+                    meldz.uniform_midpoint_rule(**keywords)
+
     def test_weight_validation_rejects_invalid_rules(self):
         nodes = np.array([1.0, 2.0])
         for weights in (

@@ -63,10 +63,10 @@ class PassageInformedSetupTests(unittest.TestCase):
         self.assertEqual(hp.zmin, 0.0)
         self.assertEqual(hp.zmax, 4.0)
         self.assertEqual((hp.a4, hp.b4), (3.0, 3.0))
-        expected_nodes, expected_weights = meldz.uniform_gauss_legendre_rule(
+        expected_nodes, expected_weights = meldz.uniform_midpoint_rule(
             lower=1.0,
             upper=3.0,
-            order=5,
+            cells=5,
         )
         np.testing.assert_allclose(setup.delta_grid, expected_nodes)
         np.testing.assert_allclose(setup.delta_prior_weights, expected_weights)
