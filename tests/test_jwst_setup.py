@@ -22,7 +22,7 @@ class JWSTSetupTests(unittest.TestCase):
                 "filter": np.repeat(["F115W", "F150W", "F200W"], 10),
                 "wavelength": np.concatenate(
                     [
-                        np.linspace(1.01, 1.28, 10),
+                        np.linspace(1.014, 1.28, 10),
                         np.linspace(1.33, 1.67, 10),
                         np.linspace(1.751, 2.24, 10),
                     ]
@@ -58,7 +58,7 @@ class JWSTSetupTests(unittest.TestCase):
         data = pd.DataFrame(
             {
                 "filter": ["F115W"] * 7,
-                "wavelength": [1.01, 1.02, 1.03, 1.05, 1.08, 1.09, 1.10],
+                "wavelength": [1.014, 1.02, 1.03, 1.05, 1.08, 1.09, 1.10],
                 "flux": [0.0] * 7,
                 "err": [0.2] * 7,
             }
@@ -67,7 +67,7 @@ class JWSTSetupTests(unittest.TestCase):
         with self.assertWarnsRegex(RuntimeWarning, "F115W.*2 expected cells"):
             setup = meldz.build_jwst_setup(data)
 
-        self.assertEqual(setup.hyperparams.lower, 1.01)
+        self.assertEqual(setup.hyperparams.lower, 1.014)
         self.assertEqual(setup.hyperparams.upper, 1.10)
         self.assertEqual(setup.hyperparams.missing_intervals.shape, (0, 2))
 

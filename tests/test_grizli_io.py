@@ -36,7 +36,7 @@ class GrizliSpectrumIOTests(unittest.TestCase):
             primary,
             spectrum_hdu(
                 "F115W",
-                [10090.0, 10110.0, 11000.0, 12820.0, 12840.0],
+                [10090.0, 10140.0, 11000.0, 12820.0, 12840.0],
                 [9.0, 2.0, 4.0, 6.0, 9.0],
                 [1.0, 0.5, 0.0, 1.5, 1.0],
                 [0.0, 0.2, 0.4, 0.6, 0.0],
@@ -64,7 +64,7 @@ class GrizliSpectrumIOTests(unittest.TestCase):
             data = meldz.read_grizli_spec1d(path)
 
         self.assertEqual(data["filter"].tolist(), ["F115W", "F115W", "F200W"])
-        np.testing.assert_allclose(data["wavelength"], [1.011, 1.282, 1.752])
+        np.testing.assert_allclose(data["wavelength"], [1.014, 1.282, 1.752])
         np.testing.assert_allclose(data["raw_flux"], [2e20, 6e20, 5e20])
         np.testing.assert_allclose(data["contam"], [0.2e20, 0.6e20, 0.5e20])
         np.testing.assert_allclose(data["flux"], [1.8e20, 5.4e20, 4.5e20])
@@ -91,7 +91,7 @@ class GrizliSpectrumIOTests(unittest.TestCase):
 
         self.assertEqual(
             meldz.observed_intervals_from_filters(data),
-            [(1.011, 1.282)],
+            [(1.014, 1.282)],
         )
 
     def test_filter_intervals_helper_warns_but_does_not_split_at_two_missing_cells(self):
@@ -106,6 +106,7 @@ class GrizliSpectrumIOTests(unittest.TestCase):
             intervals = meldz.observed_intervals_from_filters(
                 data,
                 maximum_missing_cells=1,
+                filter_intervals={"F115W": (1.0, 1.3)},
             )
 
         self.assertEqual(intervals, [(1.01, 1.10)])
@@ -121,6 +122,7 @@ class GrizliSpectrumIOTests(unittest.TestCase):
         intervals = meldz.observed_intervals_from_filters(
             data,
             maximum_missing_cells=1,
+            filter_intervals={"F115W": (1.0, 1.3)},
         )
 
         self.assertEqual(intervals, [(1.01, 1.07)])
@@ -137,6 +139,7 @@ class GrizliSpectrumIOTests(unittest.TestCase):
             intervals = meldz.observed_intervals_from_filters(
                 data,
                 maximum_missing_cells=1,
+                filter_intervals={"F115W": (1.0, 1.3)},
             )
 
         self.assertEqual(intervals, [(1.01, 1.06)])

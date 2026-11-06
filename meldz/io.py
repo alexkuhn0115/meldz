@@ -12,8 +12,8 @@ from astropy.io import fits
 JWST_DAT_PATTERN = re.compile(r"^Par028_(\d{5})\.specG115pG150pG200_1D\.dat$")
 GRIZLI_SPEC1D_PATTERN = re.compile(r"^Par\d+_(\d{5})\.spec1D\.fits$")
 PASSAGE_PAR028_FILTER_INTERVALS_UM = {
-    "F115W": (1.010, 1.283),
-    "F150W": (1.330, 1.670),
+    "F115W": (1.013, 1.283),
+    "F150W": (1.330, 1.671),
     "F200W": (1.751, 2.240),
 }
 

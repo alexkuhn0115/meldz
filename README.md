@@ -123,8 +123,8 @@ Fit one prepared spectrum and write summaries/plots:
 python3 examples/fit_jwst_spectrum.py \
   --prepared-csv outputs/prepared_example_spectra.csv \
   --object-id 00004 \
-  --observed-interval 1.010 1.283 \
-  --observed-interval 1.330 1.670 \
+  --observed-interval 1.013 1.283 \
+  --observed-interval 1.330 1.671 \
   --observed-interval 1.751 2.240 \
   --grid full \
   --n-jobs auto \
@@ -187,8 +187,8 @@ data = meldz.load_prepared_spectrum(
 setup = meldz.build_jwst_setup(
     data,
     observed_intervals=[
-        (1.010, 1.283),
-        (1.330, 1.670),
+        (1.013, 1.283),
+        (1.330, 1.671),
         (1.751, 2.240),
     ],
 )

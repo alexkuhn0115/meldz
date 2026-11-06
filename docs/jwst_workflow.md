@@ -56,7 +56,7 @@ Wavelengths are converted from Angstroms to microns and restricted to
 `meldz.PASSAGE_PAR028_FILTER_INTERVALS_UM`:
 
 ```python
-{"F115W": (1.010, 1.283), "F150W": (1.330, 1.670), "F200W": (1.751, 2.240)}
+{"F115W": (1.013, 1.283), "F150W": (1.330, 1.671), "F200W": (1.751, 2.240)}
 ```
 
 The primary response is `flux - contam`; `ferr` is not altered. The output also
@@ -134,8 +134,8 @@ Fit one prepared spectrum and write summaries/plots:
 python3 examples/fit_jwst_spectrum.py \
   --prepared-csv outputs/prepared_example_spectra.csv \
   --object-id 00004 \
-  --observed-interval 1.010 1.283 \
-  --observed-interval 1.330 1.670 \
+  --observed-interval 1.013 1.283 \
+  --observed-interval 1.330 1.671 \
   --observed-interval 1.751 2.240 \
   --grid full \
   --n-jobs auto \
@@ -187,8 +187,8 @@ specification:
 setup = meldz.build_jwst_setup(
     data,
     observed_intervals=[
-        (1.010, 1.283),
-        (1.330, 1.670),
+        (1.013, 1.283),
+        (1.330, 1.671),
         (1.751, 2.240),
     ],
 )

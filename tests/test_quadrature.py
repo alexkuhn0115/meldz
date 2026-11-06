@@ -80,8 +80,8 @@ class UniformMidpointRuleTest(unittest.TestCase):
 def toy_setup():
     frames = []
     for name, lower, upper in (
-        ("F115W", 1.010, 1.283),
-        ("F150W", 1.330, 1.670),
+        ("F115W", 1.013, 1.283),
+        ("F150W", 1.330, 1.671),
         ("F200W", 1.751, 2.240),
     ):
         wavelength = np.linspace(lower + 0.001, upper - 0.001, 8)
