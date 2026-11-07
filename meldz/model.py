@@ -1048,6 +1048,7 @@ def make_alt_context(y, hyperparams, null_model, sigma2):
             - null_model["X_perp"] @ null_model["beta_ls"]
         ),
         "C_inv_diag": null_model["C_inv_diag"],
+        "background_log_density": null_model.get("log_evidence_null"),
     }
 
 
@@ -1063,7 +1064,7 @@ def _whiten_eta_system(design, residual, inverse_variance):
     )
 
 
-def _solve_eta_posterior(
+def _eta_posterior_system(
     weighted_design,
     weighted_response,
     prior_location,
@@ -1093,7 +1094,52 @@ def _solve_eta_posterior(
         np.eye(posterior_precision.shape[0]),
         check_finite=False,
     )
-    return eta_ls, posterior_cov, posterior_mean
+    return eta_ls, posterior_cov, posterior_mean, factor, posterior_rhs
+
+
+def _solve_eta_posterior(
+    weighted_design,
+    weighted_response,
+    prior_location,
+    prior_scale,
+):
+    """Retain the three-value posterior interface used by conditional samplers."""
+    return _eta_posterior_system(
+        weighted_design, weighted_response, prior_location, prior_scale
+    )[:3]
+
+
+def _gaussian_eta_log_density(
+    background_log_density,
+    prior_location,
+    prior_scale,
+    posterior_mean,
+    posterior_factor,
+    posterior_rhs,
+):
+    """Evaluate the prior/posterior density ratio, or request dense evaluation if unsafe."""
+    if background_log_density is None:
+        return None
+    prior_quadratic = float(np.sum((prior_location / prior_scale) ** 2))
+    posterior_quadratic = float(posterior_rhs @ posterior_mean)
+    logdet_precision = float(2 * np.log(np.diag(posterior_factor[0])).sum())
+    correction = -0.5 * (
+        np.log(prior_scale**2).sum()
+        + logdet_precision
+        + prior_quadratic
+        - posterior_quadratic
+    )
+    value = float(background_log_density + correction)
+    # A strongly fitted signal can cancel a very large background log density.
+    # Keep the existing dense formula when that subtraction risks meaningful
+    # absolute error. This guard is conservative, not a universal error bound.
+    cancellation_scale = (
+        abs(background_log_density) + abs(correction)
+        + abs(prior_quadratic) + abs(posterior_quadratic)
+    )
+    if not np.isfinite(value) or 32 * np.finfo(float).eps * cancellation_scale > 1e-8:
+        return None
+    return value
 
 
 def compute_alt_loge_point(
@@ -1124,13 +1170,6 @@ def compute_alt_loge_point(
     a2_active = hyperparams.a2_vec[active == 1]
     b2_active = hyperparams.b2_vec[active == 1]
     b2_sq = b2_active**2
-    b2_sq_inv = 1.0 / b2_sq
-
-    ones = null_model["ones"]
-    Sigma_star_base = alt_context["Sigma_star_base"]
-    mu_star = hyperparams.a0 * ones.ravel() + W_orth @ a2_active
-    Sigma_star = Sigma_star_base + (W_orth * b2_sq) @ W_orth.T
-    logp_star = log_mvn_density(y, mu_star, Sigma_star)
 
     D, d = get_constraints(active_idx, hyperparams)
     mean_prior = D @ a2_active
@@ -1147,18 +1186,26 @@ def compute_alt_loge_point(
         alt_context["eta_residual"],
         alt_context["C_inv_diag"],
     )
-    # Original algebraic form (valid when A is nonsingular):
-    # A = WC.T @ WC
-    # b = WC.T @ bC
-    # eta_ls = np.linalg.solve(A, b)
-    # Sigma_post = np.linalg.inv(A + np.diag(b2_sq_inv))
-    # mean_post = Sigma_post @ (A @ eta_ls + b2_sq_inv * a2_active)
-    eta_ls, Sigma_post, mean_post = _solve_eta_posterior(
+    eta_ls, Sigma_post, mean_post, posterior_factor, posterior_rhs = _eta_posterior_system(
         WC,
         bC,
         a2_active,
         b2_active,
     )
+
+    # Orthogonality decouples the Gaussian background and intensity updates.
+    # Reusing the small posterior factor avoids refactorizing the n x n
+    # observation covariance at every (redshift, width) evaluation.
+    logp_star = _gaussian_eta_log_density(
+        alt_context.get("background_log_density"), a2_active, b2_active,
+        mean_post, posterior_factor, posterior_rhs,
+    )
+    gaussian_backend = "intensity_space"
+    if logp_star is None:
+        mu_star = hyperparams.a0 * null_model["ones"].ravel() + W_orth @ a2_active
+        Sigma_star = alt_context["Sigma_star_base"] + (W_orth * b2_sq) @ W_orth.T
+        logp_star = log_mvn_density(y, mu_star, Sigma_star)
+        gaussian_backend = "dense_fallback"
 
     Dmean_post = D @ mean_post
     DSigma_post = D @ Sigma_post @ D.T
@@ -1173,6 +1220,7 @@ def compute_alt_loge_point(
     return {
         "loge": float(loge),
         "logp_star": float(logp_star),
+        "gaussian_backend": gaussian_backend,
         "log_prob_prior": float(log_prob_prior),
         "log_prob_post": float(log_prob_post),
         "K": K,
