@@ -68,14 +68,14 @@ def toy_spectrum():
         ("F150W", 1.330, 1.671),
         ("F200W", 1.751, 2.240),
     ):
-        wavelength = np.linspace(lower + 0.001, upper - 0.001, 8)
+        wavelength = np.linspace(lower + 0.001, upper - 0.001, 12)
         frames.append(
             pd.DataFrame(
                 {
                     "filter": name,
                     "wavelength": wavelength,
-                    "flux": np.zeros(8),
-                    "err": np.ones(8),
+                    "flux": np.zeros(12),
+                    "err": np.ones(12),
                 }
             )
         )
@@ -291,8 +291,8 @@ class CompositeFitTest(unittest.TestCase):
                 sigma2_null=0.7,
             )
 
-    def test_top_level_fit_uses_the_composite_comparison(self):
-        self.assertIs(meldz.fit, meldz.fit_composite_linedet)
+    def test_top_level_fit_uses_four_models(self):
+        self.assertIs(meldz.fit, meldz.fit_four_models)
 
     def test_example_summary_reports_composite_decision_fields(self):
         result = {

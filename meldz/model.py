@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from concurrent.futures import ProcessPoolExecutor
 import warnings
 
@@ -7,7 +7,7 @@ import pandas as pd
 from patsy import dmatrix
 from scipy.linalg import cho_factor, cho_solve, helmert
 from scipy.optimize import minimize, minimize_scalar
-from scipy.special import expit, logsumexp
+from scipy.special import expit, logsumexp, ndtr
 from scipy.stats import beta, multivariate_normal, norm, truncnorm as scipy_truncnorm
 
 from meldz.quadrature import validated_quadrature_weights
@@ -113,6 +113,9 @@ class Hyperparams:
     smooth_line_width_fractional_change: float = 0.0
     background_region_labels: np.ndarray | None = None
     background_bases_by_region: tuple[int, ...] = ()
+    background_knots_by_region: tuple[tuple[float, ...], ...] = ()
+    profile_cell_lower: np.ndarray | None = None
+    profile_cell_upper: np.ndarray | None = None
 
     def __post_init__(self):
         line_arrays = {
@@ -440,6 +443,7 @@ def make_background_basis(
     *,
     region_labels=None,
     bases_by_region=None,
+    knots_by_region=None,
 ):
     lambdas = np.asarray(lambdas, dtype=float)
     if region_labels is not None:
@@ -466,9 +470,19 @@ def make_background_basis(
                 f"bs(x, df={count}, degree={degree}, "
                 "include_intercept=True) - 1"
             )
-            local = np.asarray(
-                dmatrix(formula, {"x": lambdas[rows]}, return_type="dataframe")
-            )
+            design_data = {"x": lambdas[rows]}
+            if knots_by_region:
+                if len(knots_by_region) != len(bases):
+                    raise ValueError("knots_by_region must have one entry per region")
+                knots = np.asarray(knots_by_region[region], dtype=float)
+                if (len(knots) != count - degree - 1
+                        or not np.all(np.isfinite(knots))
+                        or np.any(knots <= lambdas[rows].min())
+                        or np.any(knots >= lambdas[rows].max())):
+                    raise ValueError("regional knots must match basis count and lie inside the region")
+                formula = f"bs(x, knots=knots, degree={degree}, include_intercept=True) - 1"
+                design_data["knots"] = knots
+            local = np.asarray(dmatrix(formula, design_data, return_type="dataframe"))
             full_basis[rows, column_start : column_start + count] = local
             column_start += count
         return full_basis @ helmert(int(n_bases), full=False).T
@@ -494,6 +508,7 @@ def _background_basis_from_hyperparams(hyperparams):
         hyperparams.degree,
         region_labels=hyperparams.background_region_labels,
         bases_by_region=hyperparams.background_bases_by_region,
+        knots_by_region=hyperparams.background_knots_by_region,
     )
 
 
@@ -551,6 +566,11 @@ def compute_phi_matrix(zeta, delta, hyperparams):
         stdev[None, :],
     )
 
+    if hyperparams.profile_cell_lower is not None:
+        lo = (hyperparams.profile_cell_lower[:, None] - means[None, :]) / stdev[None, :]
+        hi = (hyperparams.profile_cell_upper[:, None] - means[None, :]) / stdev[None, :]
+        mass = np.where(lo > 0, ndtr(-lo) - ndtr(-hi), ndtr(hi) - ndtr(lo))
+        phi_full = mass / (hyperparams.profile_cell_upper - hyperparams.profile_cell_lower)[:, None]
     columns = []
     for free0 in active_free_idx:
         column = phi_full[:, free0].copy()
@@ -1948,6 +1968,22 @@ def sample_truncated_mvn_linear(
             if callable(fallback_initial)
             else fallback_initial
         )
+        initial = np.asarray(initial, dtype=float)
+        if not np.isfinite(initial).all() or np.any(D @ initial < d):
+            from scipy.optimize import linprog
+            # Find an interior start in posterior-standardized coordinates.
+            L = np.linalg.cholesky(cov)
+            A = D @ L
+            scale = np.linalg.norm(A, axis=1)
+            if np.any(scale <= 0):
+                raise RuntimeError("degenerate initialization constraint")
+            A = A / scale[:, None]
+            b = (d - D @ mean) / scale
+            feasible = linprog(np.zeros(len(mean)), A_ub=-A, b_ub=-(b+1e-7),
+                               bounds=[(None, None)]*len(mean), method="highs")
+            if not feasible.success:
+                raise RuntimeError("unable to initialize constrained posterior sampler")
+            initial = mean + L @ feasible.x
         initialization = "feasible_fallback"
         burnin = int(gibbs_burnin)
         if burnin < 0:
@@ -2219,3 +2255,24 @@ def posterior_predictive_summary(data, draws, gap_indices=(56, 132)):
         if gap_idx < len(out):
             out.loc[gap_idx:, "segment"] = segment
     return out
+
+
+def average_line_profiles_over_cells(hyperparams):
+    """Use Gaussian averages over midpoint cells inferred within each region.
+
+    This is an observation-model sensitivity option, not a claim about how the
+    extraction software constructs its flux estimates.
+    """
+    labels = hyperparams.background_region_labels
+    if labels is None:
+        raise ValueError("cell averaging requires observed region labels")
+    lower, upper = np.empty_like(hyperparams.lambdas), np.empty_like(hyperparams.lambdas)
+    for region in np.unique(labels):
+        rows = np.flatnonzero(labels == region)
+        wave = hyperparams.lambdas[rows]
+        if len(wave) < 2 or np.any(np.diff(wave) <= 0):
+            raise ValueError("cell averaging requires increasing wavelengths within each region")
+        edges = np.r_[wave[0]-(wave[1]-wave[0])/2, (wave[:-1]+wave[1:])/2,
+                      wave[-1]+(wave[-1]-wave[-2])/2]
+        lower[rows], upper[rows] = edges[:-1], edges[1:]
+    return replace(hyperparams, profile_cell_lower=lower, profile_cell_upper=upper)

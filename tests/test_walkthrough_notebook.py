@@ -30,10 +30,10 @@ class WalkthroughNotebookTests(unittest.TestCase):
     def test_does_not_call_current_defaults_manuscript_defaults(self):
         self.assertNotIn("constructs the manuscript JWST defaults", self.text)
 
-    def test_readme_labels_legacy_input_and_current_model(self):
+    def test_readme_describes_finalized_public_workflow(self):
         readme = README.read_text()
-        self.assertIn("legacy public `.dat` input", readme)
-        self.assertIn("current revision model", readme)
+        self.assertIn("fit_four_models", readme)
+        self.assertIn("MB/MF/MD/MZ = 0.7/0.1/0.1/0.1", readme)
 
 
 if __name__ == "__main__":

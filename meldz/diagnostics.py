@@ -466,3 +466,69 @@ def fit_and_check(
         require_full_eta_ess=ppc_require_full_eta_ess,
     )
     return {"fit": fit_result, "diagnostics": diagnostics}
+
+
+def sample_four_model_predictive(y, hyperparams, fit_result, *, component="modal",
+                                 delta_grid=None, delta_prior_weights=None,
+                                 n_draws=5000, seed=1, minimum_effective_draws=1000,
+                                 mvn_cdf_options=None):
+    """Sample a specified component of a completed four-model fit.
+
+    The modal component is selected by posterior model probability, independently
+    of the reporting cutoff. The returned mean and replicated observations are
+    on the original flux scale, including when sampling the negative feature.
+    """
+    from dataclasses import replace
+    from scipy.stats import truncnorm
+    from scipy.special import logsumexp
+    from meldz import model as engine
+    from meldz.model_comparison import make_nuisance_hyperparams
+    y = np.asarray(y, float)
+    component = fit_result["selected_model"] if component == "modal" else component
+    if component not in {"MB", "MF", "MD", "MZ"}:
+        raise ValueError("component must be modal, MB, MF, MD or MZ")
+    if fit_result.get("cov_case", 1) != 1:
+        raise ValueError("four-model predictive sampling currently supports cov_case=1 only")
+    reflected = component == "MD"
+    hp = replace(hyperparams, a0=-hyperparams.a0, a1=-hyperparams.a1) if reflected else hyperparams
+    response = -y if reflected else y
+    result = dict(fit_result)
+    # The explicit shared variance takes precedence over lower-level aliases.
+    result["sigma2_null"] = result["sigma2_alt"] = result["sigma2"]
+    sampled = sample_model_posterior_predictive(
+        response, hp, result, model="M1" if component == "MZ" else "M0",
+        delta_grid=delta_grid, delta_prior_weights=delta_prior_weights,
+        n_draws=n_draws, seed=seed, require_full_eta_ess=False)
+    if component in {"MF", "MD"}:
+        feature = fit_result["dip_feature" if reflected else "positive_feature"]
+        grid = feature["parameter_grid"]
+        weights = np.exp(grid.log_joint.to_numpy() - logsumexp(grid.log_joint.to_numpy()))
+        rng = np.random.default_rng(seed + 1)
+        chosen = rng.choice(len(grid), size=n_draws, p=weights)
+        null = compute_null_model(response, hp, sigma2=result["sigma2"], cov_case=1)
+        context = make_alt_context(response, hp, null, result["sigma2"])
+        for index in np.unique(chosen):
+            rows = np.flatnonzero(chosen == index)
+            point = grid.iloc[index]
+            free_hp = make_nuisance_hyperparams(hp, location=float(point.mu),
+                amplitude_location=fit_result.get("nuisance_amplitude_location", .1),
+                amplitude_scale=fit_result.get("nuisance_amplitude_scale", .05))
+            alt = compute_alt_loge_point(response, free_hp, zeta=0., delta=float(point.delta),
+                null_model=null, sigma2=result["sigma2"], alt_context=context,
+                mvn_cdf_options=mvn_cdf_options)
+            mean = float(np.asarray(alt["mean_post"]).item())
+            sd = float(np.sqrt(np.asarray(alt["Sigma_post"]).item()))
+            amplitude = truncnorm.rvs(-mean/sd, np.inf, loc=mean, scale=sd,
+                                      size=len(rows), random_state=rng)
+            sampled["m"][rows] += amplitude[:, None] * alt["W"][:, 0]
+        sampled["y_tilde"] = sampled["m"] + rng.normal(scale=sampled["predictive_sd"], size=sampled["m"].shape)
+    effective = float(sampled.get("eta_effective_draws", n_draws))
+    if effective < minimum_effective_draws:
+        raise RuntimeError(f"posterior sampling effective draws {effective:.1f} below requested {minimum_effective_draws}")
+    if reflected:
+        for key in ("m", "y_tilde", "alpha", "beta"):
+            if sampled.get(key) is not None:
+                sampled[key] = -sampled[key]
+    sampled["component"] = component
+    sampled["eta_effective_draws"] = effective
+    return sampled

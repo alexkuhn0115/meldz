@@ -550,3 +550,64 @@ def fit_composite_linedet(
         }
     )
     return result
+
+
+FINAL_MODEL_PRIORS = MappingProxyType({"MB": 0.7, "MF": 0.1, "MD": 0.1, "MZ": 0.1})
+
+
+def fit_four_models(y, hyperparams, zeta_grid, delta_grid, *,
+                    delta_prior_weights=None, model_priors=None,
+                    nuisance_location_step_um=DEFAULT_NUISANCE_LOCATION_STEP_UM,
+                    nuisance_amplitude_location=0.10, nuisance_amplitude_scale=0.05,
+                    detection_threshold=0.9973, **fit_kwargs):
+    """Fit background, positive feature, dip and linked lines with shared variance.
+
+    Variance is estimated under MZ unless supplied explicitly. MD is evaluated
+    by reflecting both observations and background-prior means, so its feature
+    has a negative sign on the original flux scale. Redshift summaries remain
+    conditional on MZ. All four evidences enter the posterior probabilities.
+    """
+    priors = dict(FINAL_MODEL_PRIORS if model_priors is None else model_priors)
+    if set(priors) != set(FINAL_MODEL_PRIORS):
+        raise ValueError("model_priors must contain MB, MF, MD and MZ")
+    values = np.asarray(list(priors.values()), dtype=float)
+    if not np.isfinite(values).all() or np.any(values < 0) or values.sum() <= 0:
+        raise ValueError("model priors must be finite, nonnegative and have positive sum")
+    priors = {key: float(value / values.sum()) for key, value in priors.items()}
+    if not 0 < detection_threshold < 1:
+        raise ValueError("detection_threshold must lie between zero and one")
+    if fit_kwargs.pop("sigma2_convention", "shared_m1") != "shared_m1":
+        raise ValueError("four-model comparison requires one variance shared from MZ")
+    if "sigma2_null" in fit_kwargs:
+        raise ValueError("sigma2_null cannot be supplied: four models share the MZ variance")
+    y = np.asarray(y, dtype=float)
+    fit = fit_linedet_grid(y, hyperparams, zeta_grid, delta_grid,
+                          delta_prior_weights=delta_prior_weights,
+                          sigma2_convention="shared_m1", **fit_kwargs)
+    sigma2 = float(fit["sigma2_alt"])
+    options = dict(delta_grid=delta_grid, delta_prior_weights=delta_prior_weights,
+                   sigma2=sigma2, location_step_um=nuisance_location_step_um,
+                   amplitude_location=nuisance_amplitude_location,
+                   amplitude_scale=nuisance_amplitude_scale,
+                   **{key: fit_kwargs[key] for key in
+                      ("cov_case", "n_jobs", "chunk_size", "mvn_cdf_options", "blas_threads")
+                      if key in fit_kwargs})
+    positive = fit_one_nuisance_feature(y, hyperparams, **options)
+    reflected_hp = replace(hyperparams, a0=-hyperparams.a0, a1=-hyperparams.a1)
+    dip = fit_one_nuisance_feature(-y, reflected_hp, **options)
+    logs = {"MB": float(fit["log_evidence_null"]), "MF": float(positive["log_m01"]),
+            "MD": float(dip["log_m01"]), "MZ": float(fit["log_evidence_alt"])}
+    if not np.isfinite(list(logs.values())).all():
+        raise RuntimeError("four-model integration produced a nonfinite evidence")
+    with np.errstate(divide="ignore"):
+        joint = np.array([logs[key] + np.log(priors[key]) for key in logs])
+    weights = np.exp(joint - logsumexp(joint))
+    probabilities = dict(zip(logs, map(float, weights)))
+    fit.update(sigma2=sigma2, cov_case=int(fit_kwargs.get("cov_case", 1)), log_evidences=logs, model_probabilities=probabilities,
+               model_priors=priors, detected=probabilities["MZ"] > detection_threshold,
+               detection_threshold=detection_threshold,
+               selected_model=max(probabilities, key=probabilities.get),
+               positive_feature=positive, dip_feature=dip,
+               nuisance_amplitude_location=nuisance_amplitude_location,
+               nuisance_amplitude_scale=nuisance_amplitude_scale)
+    return fit

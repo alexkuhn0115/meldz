@@ -131,8 +131,8 @@ PASSAGE_PRIOR_CONFIGURATIONS = {
         "strong_scale": 0.10,
     },
 }
-PASSAGE_OII_REFERENCE_RATIO = 1.0
-PASSAGE_SII_REFERENCE_RATIO = 1.355
+PASSAGE_OII_REFERENCE_RATIO = 1.5
+PASSAGE_SII_REFERENCE_RATIO = 1.0 / 1.4
 PASSAGE_OIII_EXACT_RATIO = 3.0
 PASSAGE_SIII_EXACT_RATIO = 2.48
 PASSAGE_HALPHA_NII_RELATIVE_INTENSITIES = (1.0, 1.0 / 30.0, 1.0 / 10.0)
@@ -394,6 +394,9 @@ def _build_configurable_jwst_setup(
     weak_scale=PASSAGE_WEAK_SCALE,
     strong_location=PASSAGE_STRONG_LOCATION,
     strong_scale=PASSAGE_STRONG_SCALE,
+    background_bases_by_filter=None,
+    boundary_knot_cells=5,
+    extra_interior_knots_by_filter=None,
     zeta_grid=None,
     delta_grid=None,
     delta_prior_weights=None,
@@ -508,17 +511,20 @@ def _build_configurable_jwst_setup(
         a2_vec[[siii_blue, siii_red]] = locations
         b2_vec[[siii_blue, siii_red]] = scales
 
+    background_bases = PASSAGE_REGIONAL_BACKGROUND_BASES if background_bases_by_filter is None else background_bases_by_filter
+    extra_knots = {} if extra_interior_knots_by_filter is None else extra_interior_knots_by_filter
+    regional_knots = ()
     regional_labels = None
     regional_bases = ()
     regional_n_bases = hp.n_bases
     if "filter" in data.columns:
         filter_values = data["filter"].astype(str).to_numpy()
         present_filters = [
-            name for name in PASSAGE_REGIONAL_BACKGROUND_BASES
+            name for name in background_bases
             if np.any(filter_values == name)
         ]
         unknown_filters = set(filter_values).difference(
-            PASSAGE_REGIONAL_BACKGROUND_BASES
+            background_bases
         )
         if unknown_filters:
             raise ValueError(
@@ -529,8 +535,28 @@ def _build_configurable_jwst_setup(
         for index, name in enumerate(present_filters):
             regional_labels[filter_values == name] = index
         regional_bases = tuple(
-            PASSAGE_REGIONAL_BACKGROUND_BASES[name] for name in present_filters
+            background_bases[name] for name in present_filters
         )
+        # Preserve the original interior knots, then add one near each boundary.
+        knot_rows = []
+        for name, count in zip(present_filters, regional_bases):
+            wave = data.loc[data["filter"].astype(str) == name, "wavelength"].to_numpy(float)
+            interior = np.quantile(wave, np.linspace(0., 1., count - hp.degree + 1)[1:-1])
+            knots = interior
+            if boundary_knot_cells is not None:
+                cells = int(boundary_knot_cells)
+                if cells < 1 or len(wave) <= cells + 1:
+                    raise ValueError("boundary knot spacing must lie inside each observed region")
+                knots = np.sort(np.r_[knots, wave[cells], wave[-cells-1]])
+            for _ in range(int(extra_knots.get(name, 0))):
+                if len(knots) < 2:
+                    raise ValueError("additional interior knots require two existing interior knots")
+                widths = np.diff(knots)
+                i = np.flatnonzero(np.isclose(widths, widths.max(), atol=1e-12, rtol=1e-9))[0]
+                knots = np.sort(np.r_[knots, (knots[i]+knots[i+1])/2])
+            knot_rows.append(tuple(knots))
+        regional_knots = tuple(knot_rows)
+        regional_bases = tuple(len(knots) + hp.degree + 1 for knots in regional_knots)
         regional_n_bases = sum(regional_bases)
 
     hyperparams = replace(
@@ -555,6 +581,8 @@ def _build_configurable_jwst_setup(
         n_bases=regional_n_bases,
         background_region_labels=regional_labels,
         background_bases_by_region=regional_bases,
+        background_knots_by_region=regional_knots,
+        a0=0.0,
     )
     return replace(setup, hyperparams=hyperparams)
 
@@ -569,12 +597,15 @@ def build_jwst_setup(
     weak_scale=PASSAGE_WEAK_SCALE,
     strong_location=PASSAGE_STRONG_LOCATION,
     strong_scale=PASSAGE_STRONG_SCALE,
+    background_bases_by_filter=None,
+    boundary_knot_cells=5,
+    extra_interior_knots_by_filter=None,
     zeta_grid=None,
     delta_grid=None,
     delta_prior_weights=None,
     zeta_resolution=JWST_ZETA_RESOLUTION,
 ):
-    """Build the frozen revision-default JWST model setup.
+    """Build the finalized PASSAGE/JWST model setup.
 
     By default, one observable interval per filter is derived from its first
     and last retained wavelengths. Internal gaps containing more than
@@ -597,6 +628,9 @@ def build_jwst_setup(
         weak_scale=weak_scale,
         strong_location=strong_location,
         strong_scale=strong_scale,
+        background_bases_by_filter=background_bases_by_filter,
+        boundary_knot_cells=boundary_knot_cells,
+        extra_interior_knots_by_filter=extra_interior_knots_by_filter,
         zeta_grid=zeta_grid,
         delta_grid=delta_grid,
         delta_prior_weights=delta_prior_weights,

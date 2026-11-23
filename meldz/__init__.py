@@ -1,5 +1,7 @@
 """MELD: Bayesian multiple emission-line detection and redshift estimation."""
 
+__version__ = "0.2.0"
+
 from meldz.model import (
     Hyperparams,
     R_MVN_CDF_OPTIONS,
@@ -38,11 +40,12 @@ from meldz.io import (
 )
 from meldz.diagnostics import (
     fit_and_check,
+    sample_four_model_predictive,
     posterior_predictive_check,
     residual_discrepancies,
     summarize_posterior_predictive,
 )
-from meldz.model_comparison import fit_composite_linedet
+from meldz.model_comparison import fit_composite_linedet, fit_four_models
 from meldz.quadrature import uniform_gauss_legendre_rule, uniform_midpoint_rule
 from meldz.plotting import (
     plot_fitted_spectrum,
@@ -62,7 +65,7 @@ from meldz.presets import (
     build_jwst_setup,
 )
 
-fit = fit_composite_linedet
+fit = fit_four_models
 
 __all__ = [
     "Hyperparams",
@@ -84,7 +87,9 @@ __all__ = [
     "evaluate_param_grid_rows",
     "fit",
     "fit_and_check",
+    "sample_four_model_predictive",
     "fit_composite_linedet",
+    "fit_four_models",
     "fit_linedet_grid",
     "hpd_grid_multimodal",
     "load_prepared_spectrum",

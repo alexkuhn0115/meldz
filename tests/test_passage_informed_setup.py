@@ -159,13 +159,13 @@ class PassageInformedSetupTests(unittest.TestCase):
             0.1 * np.array([15 / 17, 1 / 34, 3 / 34]),
         )
 
-        np.testing.assert_allclose(hp.a2_vec[[o2_blue, o2_red]], [0.04, 0.04])
+        np.testing.assert_allclose(hp.a2_vec[[o2_blue, o2_red]], [0.032, 0.048])
         np.testing.assert_allclose(
             hp.b2_vec[[o2_blue, o2_red]],
-            [0.04 / np.sqrt(2.0), 0.04 / np.sqrt(2.0)],
+            0.04 * np.array([1., 1.5]) / np.linalg.norm([1., 1.5]),
         )
 
-        s2_ratio = 1.355
+        s2_ratio = 1.0 / 1.4
         s2_weights = np.array([1.0, s2_ratio]) / (1.0 + s2_ratio)
         s2_scales = 0.04 * s2_weights / np.linalg.norm(s2_weights)
         np.testing.assert_allclose(
@@ -262,7 +262,7 @@ class PassageInformedSetupTests(unittest.TestCase):
 
         oii_blue = idx[("OII", round(0.3727092, 7))]
         halpha = idx[("Halpha", round(0.6564610, 7))]
-        self.assertAlmostEqual(hp.b2_vec[oii_blue], 0.1 / np.sqrt(2.0))
+        self.assertAlmostEqual(hp.b2_vec[oii_blue], 0.1 / np.linalg.norm([1., 1.5]))
         self.assertAlmostEqual(hp.b2_vec[halpha], 1.0)
 
     def test_passage_setup_accepts_custom_weak_location_and_scale(self):
@@ -278,8 +278,8 @@ class PassageInformedSetupTests(unittest.TestCase):
 
         oii_blue = idx[("OII", round(0.3727092, 7))]
         halpha = idx[("Halpha", round(0.6564610, 7))]
-        self.assertAlmostEqual(hp.a2_vec[oii_blue], 0.02)
-        self.assertAlmostEqual(hp.b2_vec[oii_blue], 0.02 / np.sqrt(2.0))
+        self.assertAlmostEqual(hp.a2_vec[oii_blue], 0.016)
+        self.assertAlmostEqual(hp.b2_vec[oii_blue], 0.02 / np.linalg.norm([1., 1.5]))
         self.assertAlmostEqual(hp.a2_vec[halpha], 0.1)
         self.assertAlmostEqual(hp.b2_vec[halpha], 0.1)
 
