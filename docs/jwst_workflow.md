@@ -1,7 +1,7 @@
 # JWST/NIRISS workflow
 
-Start with the [single-spectrum walkthrough](../examples/jwst_single_spectrum_walkthrough.ipynb)
-for an executed example using the bundled synthetic spectrum.
+Start with the [batch walkthrough](../examples/jwst_single_spectrum_walkthrough.ipynb)
+for an executed example using three bundled synthetic spectra.
 
 ## Read a spectrum
 

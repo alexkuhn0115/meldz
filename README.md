@@ -28,7 +28,7 @@ python -m pip install -e ".[plots,parallel]"
 
 ## Getting started
 
-The repository includes a [synthetic FITS spectrum](examples/data/synthetic.spec1D.fits)
+The repository includes [synthetic FITS examples](examples/data/README.md)
 so you can try the complete workflow without downloading observational data.
 Run this example from the repository directory:
 
@@ -36,7 +36,7 @@ Run this example from the repository directory:
 import meldz
 
 spectrum = meldz.read_grizli_spec1d(
-    "examples/data/synthetic.spec1D.fits", object_id="synthetic"
+    "examples/data/synthetic_ambiguous.spec1D.fits", object_id="synthetic_ambiguous"
 )
 setup = meldz.build_jwst_setup(spectrum)
 result = meldz.fit(
@@ -71,8 +71,8 @@ applies. The default reporting rule requires `p(MZ) > 0.9973`.
 
 ## Documentation
 
-- [Single-spectrum walkthrough](examples/jwst_single_spectrum_walkthrough.ipynb):
-  load the synthetic FITS spectrum, fit all four models, and inspect model
+- [Batch walkthrough](examples/jwst_single_spectrum_walkthrough.ipynb):
+  load three synthetic FITS spectra, fit all four models, and inspect model
   probabilities, redshift uncertainty, fitted spectra, and predictive checks.
 - [JWST/NIRISS workflow](docs/jwst_workflow.md): input preparation, configuration,
   outputs, and parallel fitting.
