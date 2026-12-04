@@ -14,6 +14,26 @@ def _get_pyplot():
     return plt
 
 
+def use_plot_style():
+    """Use the paper's serif typography and uncluttered axes for subsequent plots.
+
+    This explicitly updates Matplotlib's rcParams for the current session.
+    Plotting functions still return figures and axes for further customization.
+    """
+    plt = _get_pyplot()
+    plt.rcParams.update({
+        "font.family": "serif",
+        "font.serif": ["STIX Two Text", "DejaVu Serif"],
+        "mathtext.fontset": "stix",
+        "font.size": 10,
+        "axes.spines.top": False,
+        "axes.spines.right": False,
+        "axes.linewidth": 0.6,
+        "axes.grid": False,
+        "pdf.fonttype": 42,
+    })
+
+
 def _as_frame(data):
     if isinstance(data, pd.DataFrame):
         return data.copy()
@@ -84,25 +104,21 @@ def plot_spectrum(
 
     x = frame[wavelength_col].to_numpy(float)
     y = frame[flux_col].to_numpy(float)
-    upper = None
-    lower = None
     if show_errors:
         err = frame[err_col].to_numpy(float)
-        upper = y + error_scale * err
-        lower = y - error_scale * err
+        ax.errorbar(
+            x, y, yerr=error_scale * err, fmt="none",
+            ecolor="0.7", elinewidth=0.6, capsize=0, zorder=1,
+        )
 
     segments = _contiguous_segments(x, gap_factor)
 
     for idx in segments:
-        if show_errors:
-            x_upper, y_upper = _binned_step_xy(x[idx], upper[idx])
-            x_lower, y_lower = _binned_step_xy(x[idx], lower[idx])
-            ax.plot(x_upper, y_upper, color="0.45", linestyle=(0, (1, 2)), linewidth=0.9)
-            ax.plot(x_lower, y_lower, color="0.45", linestyle=(0, (1, 2)), linewidth=0.9)
         x_flux, y_flux = _binned_step_xy(x[idx], y[idx])
-        ax.plot(x_flux, y_flux, color="black", linewidth=1.3)
-    ax.set_xlabel("Observed wavelength (um)")
-    ax.set_ylabel("Flux")
+        ax.plot(x_flux, y_flux, color="0.45", linewidth=0.8, zorder=2)
+    ax.set_xlabel(r"Observed wavelength ($\mu$m)")
+    ax.set_ylabel("Extracted flux")
+    fig.tight_layout()
     return fig, ax
 
 
@@ -121,13 +137,33 @@ def plot_redshift_posterior(posterior, zeta_col="zeta", weight_col="post_weight"
         fig = ax.figure
 
     zeta = frame[zeta_col].to_numpy(float)
-    ax.axhline(0.0, color="black", linewidth=0.8)
-    ax.vlines(zeta, 0.0, weights, color="black", linewidth=1.2)
+    ax.plot(zeta, weights, color="black", linewidth=1.0)
     ax.set_xlabel("Redshift")
-    ax.set_ylabel("Marginal posterior density")
+    ax.set_ylabel("Posterior probability")
     ymax = float(np.max(weights))
     ax.set_ylim(bottom=-0.004 * max(1.0, ymax), top=max(0.01, ymax * 1.08))
     return fig, ax
+
+
+def plot_redshift_summary(fit_result, zoom_half_width=0.03):
+    """Show the full conditional redshift posterior and a view near its MAP.
+
+    Gray bands mark the connected HPD intervals. Probabilities are grid-cell
+    masses, conditional on the redshift-linked emission-line model.
+    """
+    plt = _get_pyplot()
+    fig, axes = plt.subplots(1, 2, figsize=(10, 3.4))
+    for ax in axes:
+        plot_redshift_posterior(fit_result["zeta_posterior"], ax=ax)
+        ax.set_ylabel("Conditional posterior probability")
+        for interval in fit_result["hpd_set"].itertuples():
+            ax.axvspan(interval.lower, interval.upper, color="0.9", zorder=-1)
+    axes[0].set_title("Full redshift range")
+    z_map = fit_result["zeta_hat"]
+    axes[1].set_xlim(z_map - zoom_half_width, z_map + zoom_half_width)
+    axes[1].set_title("Near the MAP redshift")
+    fig.tight_layout()
+    return fig, axes
 
 
 def plot_posterior_odds_sensitivity(
@@ -250,10 +286,10 @@ def plot_posterior_predictive(
     segment_col="segment",
     interval_color="0.70",
     median_color="0.15",
-    point_color="black",
-    point_alpha=0.38,
+    point_color="0.45",
+    point_alpha=0.7,
     point_edgecolor="none",
-    observed_style="points",
+    observed_style="step",
     ax=None,
 ):
     if observed_style not in {"points", "step"}:
@@ -273,14 +309,14 @@ def plot_posterior_predictive(
             group[lower_col].to_numpy(float),
             group[upper_col].to_numpy(float),
             color=interval_color,
-            alpha=0.35,
+            alpha=0.6,
             linewidth=0,
         )
         ax.plot(
             group[wavelength_col].to_numpy(float),
             group[median_col].to_numpy(float),
             color=median_color,
-            linewidth=1.5,
+            linewidth=1.1,
         )
     if observed_style == "points":
         ax.scatter(
@@ -298,13 +334,69 @@ def plot_posterior_predictive(
                 group[wavelength_col].to_numpy(float),
                 group[flux_col].to_numpy(float),
             )
-            ax.plot(x_flux, y_flux, color=point_color, alpha=0.78, linewidth=1.1, zorder=3)
-    ax.set_xlabel("Observed wavelength (um)")
-    ax.set_ylabel("Flux")
-    ax.grid(True, which="major", color="#e6e6e6", linewidth=1.0)
-    ax.grid(True, which="minor", color="#eeeeee", linewidth=0.7)
-    ax.minorticks_on()
+            ax.plot(x_flux, y_flux, color=point_color, linewidth=0.7, zorder=3)
+    ax.set_xlabel(r"Observed wavelength ($\mu$m)")
+    ax.set_ylabel("Extracted flux")
     return fig, ax
+
+
+def plot_predictive_spectrum(data, draws, ax=None):
+    """Plot observed flux, predictive medians, and pointwise 95% predictive bands.
+
+    ``draws`` is returned by sample_four_model_predictive. Filter labels keep
+    the wavelength regions separate; otherwise gaps are inferred from spacing.
+    """
+    frame = _as_frame(data).reset_index(drop=True)
+    replicated = np.asarray(draws["y_tilde"], dtype=float)
+    summary = frame[["wavelength", "flux"]].copy()
+    summary["median"] = np.median(replicated, axis=0)
+    summary["lower"] = np.quantile(replicated, 0.025, axis=0)
+    summary["upper"] = np.quantile(replicated, 0.975, axis=0)
+    if "filter" in frame:
+        summary["segment"] = frame["filter"]
+    else:
+        summary["segment"] = 0
+        for segment, indices in enumerate(_contiguous_segments(frame.wavelength.to_numpy(), 5.0)):
+            summary.loc[indices, "segment"] = segment
+    fig, ax = plot_posterior_predictive(summary, ax=ax)
+    component = draws.get("component")
+    if component:
+        ax.set_title(f"Posterior predictive check under {component}")
+    fig.tight_layout()
+    return fig, ax
+
+
+def plot_residual_diagnostics(data, draws):
+    """Show standardized residuals by wavelength and a standard-normal Q-Q plot.
+
+    Residuals subtract the posterior mean spectrum and divide by the modeled
+    observation standard deviation, as in the paper's residual assessment.
+    """
+    from scipy.stats import norm
+
+    frame = _as_frame(data).reset_index(drop=True)
+    mean_fit = np.mean(np.asarray(draws["m"], dtype=float), axis=0)
+    residual = (frame.flux.to_numpy() - mean_fit) / np.asarray(draws["predictive_sd"])
+    plt = _get_pyplot()
+    fig, axes = plt.subplots(1, 2, figsize=(9, 3.1))
+    if "filter" in frame:
+        segments = frame.groupby("filter", sort=False).indices.values()
+    else:
+        segments = _contiguous_segments(frame.wavelength.to_numpy(), 5.0)
+    for indices in segments:
+        axes[0].plot(frame.wavelength.iloc[indices], residual[indices],
+                     color="0.4", linewidth=0.7)
+    axes[0].axhline(0, color="black", linewidth=0.7)
+    for guide in (-2, 2):
+        axes[0].axhline(guide, color="0.7", linestyle="--", linewidth=0.6)
+    axes[0].set(xlabel=r"Observed wavelength ($\mu$m)", ylabel="Standardized residual")
+    probabilities = (np.arange(len(residual)) + 0.5) / len(residual)
+    theoretical = norm.ppf(probabilities)
+    axes[1].plot(theoretical, np.sort(residual), ".", color="0.4", markersize=3)
+    axes[1].plot(theoretical, theoretical, "--", color="0.6", linewidth=0.8)
+    axes[1].set(xlabel="Standard normal quantile", ylabel="Residual quantile")
+    fig.tight_layout()
+    return fig, axes
 
 
 def plot_posterior_predictive_diagnostics(
@@ -985,9 +1077,10 @@ def plot_fitted_spectrum(
     show_line_labels=True,
     group_line_labels=True,
     line_group_tol=0.02,
-    line_marker_color="#8c4b3f",
+    line_marker_color="0.4",
     label_offset_points=0.25,
     ax=None,
+    show_legend=True,
 ):
     fig, ax = plot_spectrum(
         data,
@@ -1021,16 +1114,25 @@ def plot_fitted_spectrum(
 
     segments = _contiguous_segments(x, gap_factor=5.0)
     for idx in segments:
-        x_bg, y_bg = _binned_step_xy(x[idx], background[idx])
-        x_total, y_total = _binned_step_xy(x[idx], total[idx])
-        ax.plot(x_bg, y_bg, color="0.45", linewidth=1.2, label="_background")
-        ax.plot(x_total, y_total, color="blue", linewidth=1.7, label="_fit")
+        ax.plot(x[idx], background[idx], color="0.6", linestyle="--",
+                linewidth=0.8, label="_background")
+        ax.plot(x[idx], total[idx], color="black", linewidth=1.1, label="_fit")
 
     active_obj = get_active(hyperparams.lambdas, np.array([zeta]), hyperparams)
     active_star = active_obj["active_star"].ravel().astype(bool)
     active = active_obj["active"].ravel().astype(bool)
     shifts = active_obj["shift"].ravel()
-    labels = np.asarray(hyperparams.lines, dtype=object)
+    display_names = {
+        "OII": r"[O II]", "OIII": r"[O III]", "NII": r"[N II]",
+        "SII": r"[S II]", "[SIII]": r"[S III]",
+        "Halpha": r"H$\alpha$", "Hbeta": r"H$\beta$",
+        "Hgamma": r"H$\gamma$", "PaAlpha": r"Pa$\alpha$",
+        "PaBeta": r"Pa$\beta$",
+    }
+    labels = np.asarray(
+        [display_names.get(str(line), str(line)) for line in hyperparams.lines],
+        dtype=object,
+    )
     marker_items = list(zip(shifts[active_star], labels[active_star], active[active_star]))
     for shift, _label, is_free_column in marker_items:
         linestyle = "--" if is_free_column else ":"
@@ -1075,4 +1177,15 @@ def plot_fitted_spectrum(
                 color=line_marker_color,
             )
 
+    if show_legend:
+        from matplotlib.lines import Line2D
+
+        handles = [
+            Line2D([], [], color="0.45", linewidth=0.8, label="Observed spectrum"),
+            Line2D([], [], color="black", linewidth=1.1, label="Conditional mean fit"),
+            Line2D([], [], color="0.6", linewidth=0.8, linestyle="--", label="Background"),
+        ]
+        ax.legend(handles=handles, frameon=False, fontsize=8, loc="upper right")
+    ax.set_title(f"Conditional fit at $z={zeta:.3f}$")
+    fig.tight_layout()
     return fig, ax

@@ -1,85 +1,88 @@
 # MELDz
 
-Bayesian multiple emission-line detection and redshift estimation.
+**MELDz** is a Python package for Bayesian emission-line detection and galaxy
+redshift inference from slitless spectra. It assesses whether a spectrum supports
+multiple emission lines at a common redshift or is better explained by background
+variation, an isolated contaminant, or a localized dip. It provides posterior model
+probabilities and redshift uncertainty summaries that retain competing redshift
+interpretations.
 
-MELDz compares four explanations for an extracted spectrum: a smooth background
-(`MB`), one positive feature (`MF`), one localized dip (`MD`), and emission lines
-at a common redshift (`MZ`). Background coefficients and physically constrained
-line intensities are marginalized analytically. Numerical integration supplies
-model probabilities and the redshift posterior conditional on `MZ`.
+The method is described in
+[*Bayesian emission-line detection and galaxy redshift estimation for large-scale
+surveys*](https://arxiv.org/abs/2603.24715).
 
-## Install
+The current implementation focuses on extracted one-dimensional spectra from
+JWST/NIRISS. For questions or interest in adapting MELDz to other datasets or
+instruments, please contact [Alex Kuhn](mailto:kuhn0218@umn.edu). Suggestions and
+contributions are welcome.
+
+## Installation
+
+Python 3.11 or later is required. To install from this repository:
 
 ```sh
-python -m pip install -e ".[parallel,plots]"
+git clone https://github.com/alexkuhn0115/meldz.git
+cd meldz
+python -m pip install -e ".[plots,parallel]"
 ```
 
-Python 3.11 or later is required. The standard calculation does not require R.
-`environment.yml` gives a Conda starting point. Numerical-library versions and
-hardware affect timings and small multivariate-normal integration differences.
+## Getting started
 
-## Fit one extracted JWST spectrum
+The repository includes a [synthetic FITS spectrum](examples/data/synthetic.spec1D.fits)
+so you can try the complete workflow without downloading observational data.
+Run this example from the repository directory:
 
 ```python
 import meldz
 
-data = meldz.read_grizli_spec1d("Par028_02896.spec1D.fits")
-setup = meldz.build_jwst_setup(data)
-fit = meldz.fit(
-    data.flux.to_numpy(), setup.hyperparams,
-    setup.zeta_grid, setup.delta_grid,
-    delta_prior_weights=setup.delta_prior_weights,
-    n_jobs=8, blas_threads=1,
+spectrum = meldz.read_grizli_spec1d(
+    "examples/data/synthetic.spec1D.fits", object_id="synthetic"
 )
-print(fit["model_probabilities"])
-print(fit["detected"])
-print(fit["zeta_posterior"])
+setup = meldz.build_jwst_setup(spectrum)
+result = meldz.fit(
+    spectrum.flux.to_numpy(),
+    setup.hyperparams,
+    zeta_grid=setup.zeta_grid,
+    delta_grid=setup.delta_grid,
+    delta_prior_weights=setup.delta_prior_weights,
+    zeta_resolution=setup.zeta_resolution,
+    n_jobs=1,
+)
+
+print(result["model_probabilities"])
+print("Emission-line detection:", result["detected"])
+print("Conditional MAP redshift:", result["zeta_hat"])
+print(result["hpd_set"])
 ```
 
-Put multiprocessing calls inside `if __name__ == "__main__":` in a script on
-platforms that start workers with `spawn`. Use `n_jobs=1` for an interactive
-session without an importable main module.
+`meldz.fit` compares four models:
 
-## Finalized JWST defaults
+| Model | Explanation |
+| --- | --- |
+| `MB` | Background variation alone |
+| `MF` | Background plus an isolated positive feature |
+| `MD` | Background plus a localized dip |
+| `MZ` | Background plus emission lines sharing a common redshift |
 
-The input adapter uses contamination-subtracted Grizli fluxes and the published
-PASSAGE wavelength windows. The preset uses the 15-line inventory, a zero-centered
-background intercept with scale 10, coefficient scale 30, and regional cubic
-splines with dimensions 6, 7 and 9. Their knots retain the original 4/5/7-basis
-interiors and add the sixth observed wavelength from each boundary.
+Detection is based on the posterior probability of `MZ`. Redshift estimates,
+posterior distributions, and highest posterior density (HPD) sets are conditional
+on `MZ`; they describe the possible redshifts if the emission-line explanation
+applies. The default reporting rule requires `p(MZ) > 0.9973`.
 
-The total-intensity priors have mean/SD 0.10/0.05 for Halpha+[NII] and [OIII], and
-0.05/0.025 for other features. Independent [OII] and [SII] component priors use
-blue-to-red mean ratios 1:1.5 and 1.4:1, preserving each feature's total mean and
-variance. Physical line-ratio constraints remain separate from these allocations.
+## Documentation
 
-The default redshift grid is 0.001 through 3.999, with a scaled Beta(3,3) prior.
-Five midpoint width nodes cover Uniform(1,3). Free-feature locations use spacing
-0.000375 micrometers on observed support. Prior model probabilities are
-MB/MF/MD/MZ = 0.7/0.1/0.1/0.1; reporting requires p(MZ) > 0.9973.
-Variance is estimated once under MZ and shared by all four models.
+- [Single-spectrum walkthrough](examples/jwst_single_spectrum_walkthrough.ipynb):
+  load the synthetic FITS spectrum, fit all four models, and inspect model
+  probabilities, redshift uncertainty, fitted spectra, and predictive checks.
+- [JWST/NIRISS workflow](docs/jwst_workflow.md): input preparation, configuration,
+  outputs, and parallel fitting.
+- [Synthetic example provenance](examples/data/README.md).
 
-`fit_four_models` is the explicit name of `fit`. The lower-level two- and
-three-model functions remain available for other applications; use their
-explicit names when those comparisons are intended.
+## Citation
 
-## Predictive checks and sensitivity
+If you use MELDz in your research, please cite the
+[method paper](https://arxiv.org/abs/2603.24715).
 
-`sample_four_model_predictive` samples the modal model or a named component.
-`build_jwst_setup` accepts explicit background-basis and boundary-knot options.
-`average_line_profiles_over_cells` in `meldz.model` supplies the observation-model
-sensitivity check; ordinary pointwise profiles remain the default. See
-[the workflow](docs/jwst_workflow.md) and the separate paper reproduction repository
-for experiments and figure generation.
+## License
 
-## Validation and origin
-
-```sh
-python -m unittest discover -s tests
-```
-
-The package ports the authors' original R implementation, available at
-https://github.com/alexkuhn0115/Bayesian-emission-line-detection-public.
-Developer validation materials are in `validation/` and `docs/validation.md`.
-The package is licensed under the MIT license. Scientific data are not licensed
-by the software license; obtain the PASSAGE products from their cited release.
+MELDz is released under the [MIT license](LICENSE).
