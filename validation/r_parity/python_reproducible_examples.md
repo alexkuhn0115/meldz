@@ -1,7 +1,7 @@
 # Python Reproducible Examples
 
 This is a detailed validation note. For the shorter public-facing validation
-guide, see `docs/validation.md`.
+guide, see [this directory's README](README.md).
 
 This note describes how to verify that the Python implementation reproduces the
 R reproducible examples from `alexkuhn0115/Bayesian-emission-line-detection-public`.
