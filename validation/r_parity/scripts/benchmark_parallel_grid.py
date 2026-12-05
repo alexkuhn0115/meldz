@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 
 from meldz.model import compute_null_model, evaluate_param_grid_rows, load_hyperparams_from_fixture
-from scripts.blas_threads import blas_thread_context, default_blas_threads
+from validation.r_parity.scripts.blas_threads import blas_thread_context, default_blas_threads
 
 
 DELTA_GRID = np.array([1.0, 1.5, 2.0, 2.5, 3.0])

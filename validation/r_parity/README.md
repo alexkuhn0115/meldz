@@ -9,9 +9,13 @@ current package defaults. Current regression tests live in the repository's
 
 - `fixtures/`: three-spectrum reference data and exported R calculations.
 - `tests/`: fast and slow parity checks.
-- `scripts/`: fitting, plotting, and benchmarking of the frozen fixtures.
+- `scripts/`: historical fitting, plotting, input preparation, and benchmark helpers.
+- `raw_jwst_dat/`: inputs for the historical prepared-data example.
 
-The commands below run from the repository root.
+The commands below run from the repository root. The prepared-data command-line
+example uses `fit_composite_linedet` explicitly to retain its historical
+three-model interpretation; the current four-model workflow is in the
+[batch walkthrough](../../examples/jwst_single_spectrum_walkthrough.ipynb).
 
 ## Fixtures
 

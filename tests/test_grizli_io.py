@@ -1,7 +1,6 @@
 import tempfile
 import unittest
 from pathlib import Path
-import subprocess
 import sys
 
 import numpy as np
@@ -154,31 +153,6 @@ class GrizliSpectrumIOTests(unittest.TestCase):
 
         self.assertEqual(data["object_id"].drop_duplicates().tolist(), ["00002", "00004"])
         self.assertEqual(len(data), 6)
-
-    def test_prepare_script_writes_auditable_csv(self):
-        with tempfile.TemporaryDirectory() as tempdir:
-            root = Path(tempdir)
-            self.make_fits(root / "Par028_00004.spec1D.fits")
-            output = root / "prepared.csv"
-            script = ROOT / "scripts" / "prepare_jwst_fits.py"
-            completed = subprocess.run(
-                [
-                    sys.executable,
-                    str(script),
-                    "--data-dir",
-                    str(root),
-                    "--output",
-                    str(output),
-                ],
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-            prepared = pd.read_csv(output, dtype={"object_id": str})
-
-        self.assertEqual(prepared["object_id"].unique().tolist(), ["00004"])
-        np.testing.assert_allclose(prepared["flux"], [1.8e20, 5.4e20, 4.5e20])
-        self.assertIn("prepared 1 spectrum", completed.stdout)
 
 
 if __name__ == "__main__":

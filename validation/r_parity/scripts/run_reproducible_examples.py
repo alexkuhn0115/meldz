@@ -20,7 +20,7 @@ from meldz.model import (
     fit_linedet_grid,
     load_hyperparams_from_fixture,
 )
-from scripts.blas_threads import blas_thread_context, default_blas_threads
+from validation.r_parity.scripts.blas_threads import blas_thread_context, default_blas_threads
 
 
 DEFAULT_SPECTRA = ["spec_00004", "spec_00033", "spec_02263"]

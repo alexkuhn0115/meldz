@@ -346,7 +346,8 @@ class PassageInformedSetupTests(unittest.TestCase):
     def test_feature_level_setup_has_finite_one_point_marginal_likelihood(self):
         data = meldz.read_jwst_dat(
             ROOT
-            / "examples"
+            / "validation"
+            / "r_parity"
             / "raw_jwst_dat"
             / "Par028_00004.specG115pG150pG200_1D.dat"
         )

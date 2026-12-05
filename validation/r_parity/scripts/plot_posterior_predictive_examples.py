@@ -20,7 +20,7 @@ from meldz.model import (
     sample_posterior_predictive,
 )
 from meldz.plotting import plot_posterior_predictive
-from scripts.blas_threads import blas_thread_context, default_blas_threads
+from validation.r_parity.scripts.blas_threads import blas_thread_context, default_blas_threads
 from validation.r_parity.scripts.run_reproducible_examples import MVN_CDF_PRESETS
 
 

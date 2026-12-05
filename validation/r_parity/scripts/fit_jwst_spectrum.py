@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fit one prepared JWST spectrum and write a compact MELDz analysis bundle."""
+"""Historical three-model analysis of prepared manuscript-format JWST spectra."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import warnings
 import pandas as pd
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 
 import meldz
@@ -43,7 +43,7 @@ def parse_args():
         "--prepared-csv",
         type=Path,
         required=True,
-        help="Long-form CSV created by scripts/prepare_jwst_dat.py.",
+        help="Long-form CSV created by validation/r_parity/scripts/prepare_jwst_dat.py.",
     )
     parser.add_argument(
         "--object-id",
@@ -186,7 +186,7 @@ def main():
 
     print("[1/6] Fitting redshift and line-width grid...")
     with timed_step(timing_rows, "fit"):
-        result = meldz.fit(
+        result = meldz.fit_composite_linedet(
             y,
             setup.hyperparams,
             zeta_grid=zeta_grid,

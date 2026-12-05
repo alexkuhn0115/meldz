@@ -163,7 +163,7 @@ class JWSTSetupTests(unittest.TestCase):
         completed = subprocess.run(
             [
                 sys.executable,
-                str(ROOT / "examples" / "fit_jwst_spectrum.py"),
+                str(ROOT / "validation" / "r_parity" / "scripts" / "fit_jwst_spectrum.py"),
                 "--help",
             ],
             check=True,
@@ -177,7 +177,7 @@ class JWSTSetupTests(unittest.TestCase):
         self.assertIn("--observed-interval", completed.stdout)
 
     def test_fit_jwst_spectrum_example_writes_posterior_odds_outputs(self):
-        script = (ROOT / "examples" / "fit_jwst_spectrum.py").read_text()
+        script = (ROOT / "validation" / "r_parity" / "scripts" / "fit_jwst_spectrum.py").read_text()
 
         self.assertIn("delta_prior_weights=setup.delta_prior_weights", script)
         self.assertIn("posterior_odds_sensitivity.csv", script)
@@ -186,8 +186,8 @@ class JWSTSetupTests(unittest.TestCase):
 
     def test_public_jwst_setup_matches_r_parity_hyperparams(self):
         raw = meldz.prepare_jwst_dat_batch(
-            ROOT / "examples" / "raw_jwst_dat",
-            redshifts=ROOT / "examples" / "raw_jwst_dat" / "redshifts.dat",
+            ROOT / "validation" / "r_parity" / "raw_jwst_dat",
+            redshifts=ROOT / "validation" / "r_parity" / "raw_jwst_dat" / "redshifts.dat",
         )
 
         for object_id, spec_name in [
@@ -320,8 +320,8 @@ class JWSTSetupTests(unittest.TestCase):
 
     def test_load_prepared_spectrum_preserves_zero_padded_object_ids(self):
         prepared = meldz.prepare_jwst_dat_batch(
-            ROOT / "examples" / "raw_jwst_dat",
-            redshifts=ROOT / "examples" / "raw_jwst_dat" / "redshifts.dat",
+            ROOT / "validation" / "r_parity" / "raw_jwst_dat",
+            redshifts=ROOT / "validation" / "r_parity" / "raw_jwst_dat" / "redshifts.dat",
         )
         path = ROOT / "outputs" / "test_prepared_roundtrip.csv"
         path.parent.mkdir(parents=True, exist_ok=True)

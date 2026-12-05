@@ -28,8 +28,8 @@ python -m pip install -e ".[plots,parallel]"
 
 ## Getting started
 
-The repository includes [synthetic FITS examples](examples/data/README.md)
-so you can try the complete workflow without downloading observational data.
+Three synthetic FITS spectra are bundled with the walkthrough, so you can
+try the complete workflow without downloading observational data.
 Run this example from the repository directory:
 
 ```python
@@ -74,9 +74,8 @@ applies. The default reporting rule requires `p(MZ) > 0.9973`.
 - [Batch walkthrough](examples/jwst_single_spectrum_walkthrough.ipynb):
   load three synthetic FITS spectra, fit all four models, and inspect model
   probabilities, redshift uncertainty, fitted spectra, and predictive checks.
-- [JWST/NIRISS workflow](docs/jwst_workflow.md): input preparation, configuration,
+- [JWST/NIRISS workflow](WORKFLOW.md): input preparation, configuration,
   outputs, and parallel fitting.
-- [Synthetic example provenance](examples/data/README.md).
 
 ## Citation
 

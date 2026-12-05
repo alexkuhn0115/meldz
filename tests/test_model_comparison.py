@@ -19,7 +19,7 @@ from meldz.model_comparison import (
 )
 from meldz.model import get_active
 from meldz.presets import build_jwst_setup
-from examples.fit_jwst_spectrum import write_summary
+from validation.r_parity.scripts.fit_jwst_spectrum import write_summary
 
 
 class ObservedSupportGridTest(unittest.TestCase):
