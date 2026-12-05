@@ -55,6 +55,9 @@ print("Conditional MAP redshift:", result["zeta_hat"])
 print(result["hpd_set"])
 ```
 
+Numeric results are available directly from the returned `result` dictionary;
+plotting is optional.
+
 `meldz.fit` compares four models:
 
 | Model | Explanation |
