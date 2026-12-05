@@ -165,17 +165,12 @@ class RankDeficientEtaTests(unittest.TestCase):
         return_value=np.array([0.50]),
     )
     @patch(
-        "meldz.model.rpy2_tmvtnorm_upper_orthant_mean",
-        return_value=np.array([0.75]),
-    )
-    @patch(
         "meldz.model.truncnorm_package_upper_orthant_mean",
         return_value=np.array([np.nan]),
     )
     def test_auto_backend_rejects_nonfinite_moments_and_falls_back(
         self,
         _truncnorm,
-        _rpy2,
         _finite_difference,
         _analytic,
     ):
@@ -188,7 +183,6 @@ class RankDeficientEtaTests(unittest.TestCase):
 
         np.testing.assert_allclose(result, [0.25])
         self.assertEqual(backend, "analytic-gradient")
-        _rpy2.assert_not_called()
         _finite_difference.assert_not_called()
 
 

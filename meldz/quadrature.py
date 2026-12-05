@@ -27,12 +27,17 @@ def uniform_gauss_legendre_rule(*, lower, upper, order):
     """Return nodes and normalized weights for a uniform prior."""
     lower = float(lower)
     upper = float(upper)
-    order = int(order)
     if not math.isfinite(lower) or not math.isfinite(upper) or upper <= lower:
         raise ValueError("quadrature bounds must be finite with lower < upper")
-    if order < 1:
+    if (
+        isinstance(order, (bool, np.bool_))
+        or not np.isfinite(order)
+        or order < 1
+        or int(order) != order
+    ):
         raise ValueError("quadrature order must be a positive integer")
 
+    order = int(order)
     standard_nodes, standard_weights = np.polynomial.legendre.leggauss(order)
     midpoint = 0.5 * (lower + upper)
     half_width = 0.5 * (upper - lower)

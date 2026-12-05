@@ -41,6 +41,13 @@ class UniformGaussLegendreRuleTest(unittest.TestCase):
                     meldz.uniform_gauss_legendre_rule(**keywords)
 
 
+    def test_rule_rejects_noninteger_and_nonfinite_orders(self):
+        for order in (2.5, True, np.bool_(True), np.nan, np.inf):
+            with self.subTest(order=order):
+                with self.assertRaises(ValueError):
+                    meldz.uniform_gauss_legendre_rule(lower=1.0, upper=3.0, order=order)
+
+
 class UniformMidpointRuleTest(unittest.TestCase):
     def test_five_cell_rule_matches_uniform_cell_midpoints(self):
         nodes, weights = meldz.uniform_midpoint_rule(

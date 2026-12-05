@@ -5,7 +5,7 @@ __version__ = "0.2.0"
 # Numerical inference
 from meldz.model import (
     Hyperparams,
-    R_MVN_CDF_OPTIONS,
+    DEFAULT_MVN_CDF_OPTIONS,
     STRICT_MVN_CDF_OPTIONS,
     THREE_SIGMA_CRED_MASS,
     active_line_intensities,
@@ -107,7 +107,7 @@ __all__ = [
     "plot_posterior_corner",
     "plot_mode_corners",
     # Numerical inference
-    "R_MVN_CDF_OPTIONS",
+    "DEFAULT_MVN_CDF_OPTIONS",
     "STRICT_MVN_CDF_OPTIONS",
     "THREE_SIGMA_CRED_MASS",
     "fit_linedet_grid",

@@ -13,7 +13,7 @@ from scipy.stats import beta, multivariate_normal, norm, truncnorm as scipy_trun
 from meldz.quadrature import validated_quadrature_weights
 
 
-R_MVN_CDF_OPTIONS = {"maxpts": 25000, "abseps": 1.0e-3, "releps": 0.0}
+DEFAULT_MVN_CDF_OPTIONS = {"maxpts": 25000, "abseps": 1.0e-3, "releps": 0.0}
 STRICT_MVN_CDF_OPTIONS = {"maxpts": 1000000, "abseps": 1.0e-10, "releps": 1.0e-10}
 THREE_SIGMA_CRED_MASS = 0.9973002039367398
 AUTO_ETA_MOMENT_BACKENDS = ("truncnorm-package", "analytic-gradient")
@@ -903,7 +903,7 @@ def compute_alt_loge_point(
     if alt_context is None:
         alt_context = make_alt_context(y, hyperparams, null_model, sigma2)
     if mvn_cdf_options is None:
-        mvn_cdf_options = R_MVN_CDF_OPTIONS
+        mvn_cdf_options = DEFAULT_MVN_CDF_OPTIONS
 
     W = compute_phi_matrix(zeta, delta, hyperparams)
     W_orth = alt_context["M_X_perp_times_M_ones"] @ W
@@ -1021,21 +1021,15 @@ def truncated_mvn_mean(mean, cov, lower, backend="auto"):
             mvn_upper_orthant_mean(mean, cov, lower),
             "finite-difference",
         )
-    if backend == "rpy2-tmvtnorm":
-        return _require_finite_truncated_mean(
-            rpy2_tmvtnorm_upper_orthant_mean(mean, cov, lower),
-            "rpy2-tmvtnorm",
-        )
     if backend == "auto":
-        # Production fallback only. The R and finite-difference implementations
-        # remain available when requested explicitly for parity and diagnostics.
+        # Use the analytic gradient if the primary Python backend fails.
         for candidate in AUTO_ETA_MOMENT_BACKENDS:
             try:
                 return truncated_mvn_mean(mean, cov, lower, backend=candidate)
             except RuntimeError:
                 continue
     raise ValueError(
-        "eta moment backend must be 'auto', 'analytic-gradient', 'finite-difference', 'rpy2-tmvtnorm', or 'truncnorm-package'"
+        "eta moment backend must be 'auto', 'analytic-gradient', 'finite-difference', or 'truncnorm-package'"
     )
 
 
@@ -1094,36 +1088,6 @@ def truncnorm_package_upper_orthant_mean(mean, cov, lower):
         1,
     )
     return np.asarray(moments[1], dtype=float)
-
-
-def rpy2_tmvtnorm_upper_orthant_mean(mean, cov, lower):
-    try:
-        import rpy2.robjects as ro
-        from rpy2.robjects.packages import importr
-    except ImportError as exc:
-        raise RuntimeError("rpy2-tmvtnorm backend requires rpy2") from exc
-
-    try:
-        tmvtnorm = importr("tmvtnorm")
-    except Exception as exc:
-        raise RuntimeError("rpy2-tmvtnorm backend requires the R package tmvtnorm") from exc
-
-    mean = np.asarray(mean, dtype=float)
-    cov = np.asarray(cov, dtype=float)
-    lower = np.asarray(lower, dtype=float)
-    upper = np.full(mean.size, np.inf)
-    sigma = ro.r.matrix(
-        ro.FloatVector(cov.ravel(order="F")),
-        nrow=cov.shape[0],
-        ncol=cov.shape[1],
-    )
-    result = tmvtnorm.mtmvnorm(
-        mean=ro.FloatVector(mean),
-        sigma=sigma,
-        lower=ro.FloatVector(lower),
-        upper=ro.FloatVector(upper),
-    )
-    return np.asarray(result.rx2("tmean"), dtype=float)
 
 
 def _require_finite_truncated_mean(value, backend):
@@ -1421,7 +1385,7 @@ def evaluate_param_grid_rows(
 ):
     grid = grid[["zeta", "delta"]].copy().reset_index(drop=True)
     if mvn_cdf_options is None:
-        mvn_cdf_options = R_MVN_CDF_OPTIONS
+        mvn_cdf_options = DEFAULT_MVN_CDF_OPTIONS
     alt_context = make_alt_context(y, hyperparams, null_model, sigma2)
     if n_jobs == 1 or len(grid) == 0:
         return _evaluate_param_grid_rows_serial(

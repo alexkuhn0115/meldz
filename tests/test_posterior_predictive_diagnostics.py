@@ -145,7 +145,7 @@ class PosteriorPredictiveSamplerTest(unittest.TestCase):
             y,
             hyperparams,
             fit,
-            model="M0",
+            model="MB",
             n_draws=12,
             seed=19,
         )
@@ -153,7 +153,7 @@ class PosteriorPredictiveSamplerTest(unittest.TestCase):
             y,
             hyperparams,
             fit,
-            model="M0",
+            model="MB",
             n_draws=12,
             seed=19,
         )
@@ -161,7 +161,7 @@ class PosteriorPredictiveSamplerTest(unittest.TestCase):
         self.assertEqual(left["m"].shape, (12, y.size))
         self.assertEqual(left["y_tilde"].shape, (12, y.size))
         np.testing.assert_allclose(left["y_tilde"], right["y_tilde"])
-        self.assertEqual(left["model"], "M0")
+        self.assertEqual(left["model"], "MB")
 
     def test_model_specific_fit_uses_each_models_variance_for_prediction(self):
         y, hyperparams, fit, _delta_grid = self.make_fit()
@@ -174,7 +174,7 @@ class PosteriorPredictiveSamplerTest(unittest.TestCase):
             y,
             hyperparams,
             fit,
-            model="M0",
+            model="MB",
             n_draws=4,
             seed=19,
         )
@@ -182,7 +182,7 @@ class PosteriorPredictiveSamplerTest(unittest.TestCase):
             y,
             hyperparams,
             fit,
-            model="M1",
+            model="MZ",
             n_draws=4,
             seed=19,
         )
@@ -206,7 +206,7 @@ class PosteriorPredictiveSamplerTest(unittest.TestCase):
             y,
             hyperparams,
             fit,
-            model="M1",
+            model="MZ",
             n_draws=16,
             seed=23,
         )
@@ -219,7 +219,7 @@ class PosteriorPredictiveSamplerTest(unittest.TestCase):
             y,
             hyperparams,
             reconstructed,
-            model="M1",
+            model="MZ",
             n_draws=16,
             seed=23,
             delta_grid=delta_grid,
@@ -247,7 +247,7 @@ class PosteriorPredictiveSamplerTest(unittest.TestCase):
             y,
             hyperparams,
             fit,
-            model="M1",
+            model="MZ",
             n_draws=10,
             seed=29,
         )
@@ -280,7 +280,7 @@ class PosteriorPredictiveSamplerTest(unittest.TestCase):
                 y,
                 hyperparams,
                 fit,
-                model="M1",
+                model="MZ",
                 n_draws=4,
                 seed=31,
                 cov_case=2,

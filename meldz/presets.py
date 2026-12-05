@@ -312,8 +312,65 @@ def _build_configurable_jwst_setup(
         a2_vec[[siii_blue, siii_red]] = locations
         b2_vec[[siii_blue, siii_red]] = scales
 
-    background_bases = PASSAGE_REGIONAL_BACKGROUND_BASES if background_bases_by_filter is None else background_bases_by_filter
-    extra_knots = {} if extra_interior_knots_by_filter is None else extra_interior_knots_by_filter
+    background = _regional_background_settings(
+        data,
+        degree=degree,
+        background_bases_by_filter=background_bases_by_filter,
+        boundary_knot_cells=boundary_knot_cells,
+        extra_interior_knots_by_filter=extra_interior_knots_by_filter,
+    )
+
+    hyperparams = Hyperparams(
+        lambdas=lambdas,
+        err=err,
+        degree=degree,
+        b0=10.0,
+        a1=0.0,
+        b1=30.0,
+        lab=lab,
+        lines=lines,
+        eta_fac=eta_fac,
+        eta_parent_ind=eta_parent_ind,
+        lab_free_ind=np.where(eta_parent_ind == 0)[0] + 1,
+        lab_fix_ind=np.where(eta_parent_ind != 0)[0] + 1,
+        a2_vec=a2_vec,
+        b2_vec=b2_vec,
+        minimum_ratio_constraints=PASSAGE_MINIMUM_RATIO_CONSTRAINTS,
+        ratio_constraints=PASSAGE_RATIO_CONSTRAINTS,
+        a4=3.0,
+        b4=3.0,
+        zmin=0.0,
+        zmax=4.0,
+        lower=lower,
+        upper=upper,
+        missing_intervals=missing_intervals,
+        **background,
+        a0=0.0,
+    )
+    return JWSTSetup(
+        hyperparams=hyperparams,
+        zeta_grid=np.asarray(JWST_ZETA_GRID if zeta_grid is None else zeta_grid, dtype=float),
+        delta_grid=resolved_delta_grid,
+        delta_prior_weights=resolved_delta_weights,
+        zeta_resolution=float(zeta_resolution),
+    )
+
+
+def _regional_background_settings(
+    data,
+    *,
+    degree,
+    background_bases_by_filter,
+    boundary_knot_cells,
+    extra_interior_knots_by_filter,
+):
+    """Build region labels, spline dimensions, and knots for the background."""
+    background_bases = background_bases_by_filter
+    if background_bases is None:
+        background_bases = PASSAGE_REGIONAL_BACKGROUND_BASES
+    extra_knots = extra_interior_knots_by_filter
+    if extra_knots is None:
+        extra_knots = {}
     regional_knots = ()
     regional_labels = None
     regional_bases = ()
@@ -342,61 +399,34 @@ def _build_configurable_jwst_setup(
         knot_rows = []
         for name, count in zip(present_filters, regional_bases):
             wave = data.loc[data["filter"].astype(str) == name, "wavelength"].to_numpy(float)
-            interior = np.quantile(wave, np.linspace(0., 1., count - degree + 1)[1:-1])
-            knots = interior
+            interior_quantiles = np.linspace(0.0, 1.0, count - degree + 1)[1:-1]
+            knots = np.quantile(wave, interior_quantiles)
             if boundary_knot_cells is not None:
                 cells = int(boundary_knot_cells)
                 if cells < 1 or len(wave) <= cells + 1:
                     raise ValueError("boundary knot spacing must lie inside each observed region")
-                knots = np.sort(np.r_[knots, wave[cells], wave[-cells-1]])
+                knots = np.sort(np.r_[knots, wave[cells], wave[-cells - 1]])
             for _ in range(int(extra_knots.get(name, 0))):
                 if len(knots) < 2:
                     raise ValueError("additional interior knots require two existing interior knots")
                 widths = np.diff(knots)
-                i = np.flatnonzero(np.isclose(widths, widths.max(), atol=1e-12, rtol=1e-9))[0]
-                knots = np.sort(np.r_[knots, (knots[i]+knots[i+1])/2])
+                widest_gaps = np.flatnonzero(
+                    np.isclose(widths, widths.max(), atol=1e-12, rtol=1e-9)
+                )
+                index = widest_gaps[0]
+                midpoint = (knots[index] + knots[index + 1]) / 2
+                knots = np.sort(np.r_[knots, midpoint])
             knot_rows.append(tuple(knots))
         regional_knots = tuple(knot_rows)
         regional_bases = tuple(len(knots) + degree + 1 for knots in regional_knots)
         regional_n_bases = sum(regional_bases)
 
-    hyperparams = Hyperparams(
-        lambdas=lambdas,
-        err=err,
-        degree=degree,
-        b0=10.0,
-        a1=0.0,
-        b1=30.0,
-        lab=lab,
-        lines=lines,
-        eta_fac=eta_fac,
-        eta_parent_ind=eta_parent_ind,
-        lab_free_ind=np.where(eta_parent_ind == 0)[0] + 1,
-        lab_fix_ind=np.where(eta_parent_ind != 0)[0] + 1,
-        a2_vec=a2_vec,
-        b2_vec=b2_vec,
-        minimum_ratio_constraints=PASSAGE_MINIMUM_RATIO_CONSTRAINTS,
-        ratio_constraints=PASSAGE_RATIO_CONSTRAINTS,
-        a4=3.0,
-        b4=3.0,
-        zmin=0.0,
-        zmax=4.0,
-        lower=lower,
-        upper=upper,
-        missing_intervals=missing_intervals,
-        n_bases=regional_n_bases,
-        background_region_labels=regional_labels,
-        background_bases_by_region=regional_bases,
-        background_knots_by_region=regional_knots,
-        a0=0.0,
-    )
-    return JWSTSetup(
-        hyperparams=hyperparams,
-        zeta_grid=np.asarray(JWST_ZETA_GRID if zeta_grid is None else zeta_grid, dtype=float),
-        delta_grid=resolved_delta_grid,
-        delta_prior_weights=resolved_delta_weights,
-        zeta_resolution=float(zeta_resolution),
-    )
+    return {
+        "n_bases": regional_n_bases,
+        "background_region_labels": regional_labels,
+        "background_bases_by_region": regional_bases,
+        "background_knots_by_region": regional_knots,
+    }
 
 
 def _fixed_ratio_feature_hyperparameters(

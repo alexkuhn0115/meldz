@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pandas as pd
+from scipy.special import logsumexp
+from scipy.stats import truncnorm
 
 from meldz.model import (
     _require_total_effective_draws,
@@ -18,7 +22,7 @@ from meldz.model import (
     sample_truncated_mvn_linear,
     truncated_eta_mean_from_alt_result,
 )
-from meldz.model_comparison import fit_four_models
+from meldz.model_comparison import fit_four_models, make_nuisance_hyperparams
 
 
 # Fitting and predictive checks
@@ -63,63 +67,79 @@ def fit_and_check(
     return {"fit": fit_result, "diagnostics": diagnostics}
 
 
-def sample_four_model_predictive(y, hyperparams, fit_result, *, component="modal",
-                                 delta_grid=None, delta_prior_weights=None,
-                                 n_draws=5000, seed=1, minimum_effective_draws=1000,
-                                 mvn_cdf_options=None):
+def sample_four_model_predictive(
+    y,
+    hyperparams,
+    fit_result,
+    *,
+    component="modal",
+    delta_grid=None,
+    delta_prior_weights=None,
+    n_draws=5000,
+    seed=1,
+    minimum_effective_draws=1000,
+    mvn_cdf_options=None,
+):
     """Sample a specified component of a completed four-model fit.
 
     The modal component is selected by posterior model probability, independently
     of the reporting cutoff. The returned mean and replicated observations are
     on the original flux scale, including when sampling the negative feature.
     """
-    from dataclasses import replace
-    from scipy.stats import truncnorm
-    from scipy.special import logsumexp
-    from meldz import model as engine
-    from meldz.model_comparison import make_nuisance_hyperparams
     y = np.asarray(y, float)
-    component = fit_result["selected_model"] if component == "modal" else component
+    if component == "modal":
+        component = fit_result["selected_model"]
     if component not in {"MB", "MF", "MD", "MZ"}:
         raise ValueError("component must be modal, MB, MF, MD or MZ")
     if fit_result.get("cov_case", 1) != 1:
         raise ValueError("four-model predictive sampling currently supports cov_case=1 only")
+
+    # Reflect dips so the positive-feature calculation can be reused.
     reflected = component == "MD"
-    hp = replace(hyperparams, a0=-hyperparams.a0, a1=-hyperparams.a1) if reflected else hyperparams
-    response = -y if reflected else y
+    response = y
+    hp = hyperparams
+    if reflected:
+        response = -y
+        hp = replace(hyperparams, a0=-hyperparams.a0, a1=-hyperparams.a1)
+
+    # Draw the background, including linked emission lines only under MZ.
     result = dict(fit_result)
-    # The explicit shared variance takes precedence over lower-level aliases.
     result["sigma2_null"] = result["sigma2_alt"] = result["sigma2"]
+    base_model = "MZ" if component == "MZ" else "MB"
     sampled = sample_model_posterior_predictive(
-        response, hp, result, model="M1" if component == "MZ" else "M0",
-        delta_grid=delta_grid, delta_prior_weights=delta_prior_weights,
-        n_draws=n_draws, seed=seed, require_full_eta_ess=False)
+        response,
+        hp,
+        result,
+        model=base_model,
+        delta_grid=delta_grid,
+        delta_prior_weights=delta_prior_weights,
+        n_draws=n_draws,
+        seed=seed,
+        require_full_eta_ess=False,
+    )
+
+    # Add the free feature for MF or the reflected MD calculation.
     if component in {"MF", "MD"}:
-        feature = fit_result["dip_feature" if reflected else "positive_feature"]
-        grid = feature["parameter_grid"]
-        weights = np.exp(grid.log_joint.to_numpy() - logsumexp(grid.log_joint.to_numpy()))
-        rng = np.random.default_rng(seed + 1)
-        chosen = rng.choice(len(grid), size=n_draws, p=weights)
-        null = compute_null_model(response, hp, sigma2=result["sigma2"], cov_case=1)
-        context = make_alt_context(response, hp, null, result["sigma2"])
-        for index in np.unique(chosen):
-            rows = np.flatnonzero(chosen == index)
-            point = grid.iloc[index]
-            free_hp = make_nuisance_hyperparams(hp, location=float(point.mu),
-                amplitude_location=fit_result.get("nuisance_amplitude_location", .1),
-                amplitude_scale=fit_result.get("nuisance_amplitude_scale", .05))
-            alt = compute_alt_loge_point(response, free_hp, zeta=0., delta=float(point.delta),
-                null_model=null, sigma2=result["sigma2"], alt_context=context,
-                mvn_cdf_options=mvn_cdf_options)
-            mean = float(np.asarray(alt["mean_post"]).item())
-            sd = float(np.sqrt(np.asarray(alt["Sigma_post"]).item()))
-            amplitude = truncnorm.rvs(-mean/sd, np.inf, loc=mean, scale=sd,
-                                      size=len(rows), random_state=rng)
-            sampled["m"][rows] += amplitude[:, None] * alt["W"][:, 0]
-        sampled["y_tilde"] = sampled["m"] + rng.normal(scale=sampled["predictive_sd"], size=sampled["m"].shape)
+        feature_key = "dip_feature" if reflected else "positive_feature"
+        _add_free_feature_draws(
+            sampled,
+            response,
+            hp,
+            result,
+            feature=fit_result[feature_key],
+            n_draws=n_draws,
+            seed=seed,
+            mvn_cdf_options=mvn_cdf_options,
+        )
+
     effective = float(sampled.get("eta_effective_draws", n_draws))
     if effective < minimum_effective_draws:
-        raise RuntimeError(f"posterior sampling effective draws {effective:.1f} below requested {minimum_effective_draws}")
+        raise RuntimeError(
+            f"posterior sampling effective draws {effective:.1f} "
+            f"below requested {minimum_effective_draws}"
+        )
+
+    # Return dip draws on the observed flux scale.
     if reflected:
         for key in ("m", "y_tilde", "alpha", "beta"):
             if sampled.get(key) is not None:
@@ -314,6 +334,63 @@ def residual_discrepancies(residuals):
 # Conditional sampling helper
 
 
+def _add_free_feature_draws(
+    sampled,
+    y,
+    hyperparams,
+    fit_result,
+    *,
+    feature,
+    n_draws,
+    seed,
+    mvn_cdf_options,
+):
+    """Add sampled feature means to background draws and regenerate observations."""
+    grid = feature["parameter_grid"]
+    log_weights = grid.log_joint.to_numpy()
+    weights = np.exp(log_weights - logsumexp(log_weights))
+    rng = np.random.default_rng(seed + 1)
+    chosen = rng.choice(len(grid), size=n_draws, p=weights)
+
+    sigma2 = fit_result["sigma2"]
+    background = compute_null_model(y, hyperparams, sigma2=sigma2, cov_case=1)
+    context = make_alt_context(y, hyperparams, background, sigma2)
+    for index in np.unique(chosen):
+        rows = np.flatnonzero(chosen == index)
+        point = grid.iloc[index]
+        feature_hp = make_nuisance_hyperparams(
+            hyperparams,
+            location=float(point.mu),
+            amplitude_location=fit_result.get("nuisance_amplitude_location", 0.1),
+            amplitude_scale=fit_result.get("nuisance_amplitude_scale", 0.05),
+        )
+        posterior = compute_alt_loge_point(
+            y,
+            feature_hp,
+            zeta=0.0,
+            delta=float(point.delta),
+            null_model=background,
+            sigma2=sigma2,
+            alt_context=context,
+            mvn_cdf_options=mvn_cdf_options,
+        )
+        mean = float(np.asarray(posterior["mean_post"]).item())
+        sd = float(np.sqrt(np.asarray(posterior["Sigma_post"]).item()))
+        amplitude = truncnorm.rvs(
+            -mean / sd,
+            np.inf,
+            loc=mean,
+            scale=sd,
+            size=len(rows),
+            random_state=rng,
+        )
+        sampled["m"][rows] += amplitude[:, None] * posterior["W"][:, 0]
+
+    sampled["y_tilde"] = sampled["m"] + rng.normal(
+        scale=sampled["predictive_sd"], size=sampled["m"].shape,
+    )
+
+
 def sample_model_posterior_predictive(
     y,
     hyperparams,
@@ -328,21 +405,21 @@ def sample_model_posterior_predictive(
     require_full_eta_ess=True,
 ):
     """Draw replicated spectra under one fitted MELDz model."""
-    if model not in {"M0", "M1"}:
-        raise ValueError("model must be 'M0' or 'M1'")
+    if model not in {"MB", "MZ"}:
+        raise ValueError("model must be 'MB' or 'MZ'")
     if int(cov_case) != 1:
         raise ValueError("posterior predictive diagnostics support only cov_case=1")
     if int(n_draws) < 1:
         raise ValueError("n_draws must be positive")
     y = np.asarray(y, dtype=float)
-    variance_key = "sigma2_null" if model == "M0" else "sigma2_alt"
+    variance_key = "sigma2_null" if model == "MB" else "sigma2_alt"
     sigma2 = float(
         fit_result[variance_key]
         if variance_key in fit_result
         else fit_result["sigma2"]
     )
     predictive_sd = np.sqrt(covariance_diag(hyperparams, sigma2, cov_case))
-    if model == "M1" and "param_grid" in fit_result:
+    if model == "MZ" and "param_grid" in fit_result:
         sampled = sample_posterior_predictive(
             y,
             hyperparams,
@@ -376,7 +453,7 @@ def sample_model_posterior_predictive(
         size=int(n_draws),
     )
     means = alpha[:, None] + beta @ null_model["X_perp"].T
-    if model == "M0":
+    if model == "MB":
         y_tilde = means + rng.normal(scale=predictive_sd, size=means.shape)
         return {
             "model": model,

@@ -126,7 +126,7 @@ def fit_one_nuisance_feature(
     amplitude_location=0.10,
     amplitude_scale=0.05,
     cov_case=1,
-    expected_log_m00=None,
+    expected_log_background=None,
     n_jobs=1,
     chunk_size=None,
     mvn_cdf_options=None,
@@ -172,16 +172,16 @@ def fit_one_nuisance_feature(
         sigma2=sigma2,
         cov_case=cov_case,
     )
-    log_m00 = float(null_model["log_evidence_null"])
-    if not math.isfinite(log_m00):
-        raise RuntimeError("recomputed M00 evidence is nonfinite")
-    if expected_log_m00 is not None and not np.isclose(
-        log_m00,
-        float(expected_log_m00),
+    log_background_evidence = float(null_model["log_evidence_null"])
+    if not math.isfinite(log_background_evidence):
+        raise RuntimeError("recomputed background evidence is nonfinite")
+    if expected_log_background is not None and not np.isclose(
+        log_background_evidence,
+        float(expected_log_background),
         rtol=1e-9,
         atol=1e-6,
     ):
-        raise ValueError("recomputed M00 evidence does not match the structured fit")
+        raise ValueError("recomputed background evidence does not match the structured fit")
     alt_context = model.make_alt_context(y, hyperparams, null_model, sigma2)
 
     rows = [
@@ -247,9 +247,9 @@ def fit_one_nuisance_feature(
         + np.log(parameter_grid["prior_weight"].to_numpy(float))
         + np.log(parameter_grid["delta_prior_weight"].to_numpy(float))
     )
-    log_m01 = float(logsumexp(parameter_grid["log_joint"].to_numpy(float)))
-    if not math.isfinite(log_m01):
-        raise RuntimeError("integrated M01 evidence is nonfinite")
+    log_feature_evidence = float(logsumexp(parameter_grid["log_joint"].to_numpy(float)))
+    if not math.isfinite(log_feature_evidence):
+        raise RuntimeError("integrated free-feature evidence is nonfinite")
 
     mu_posterior = (
         parameter_grid.groupby(
@@ -261,12 +261,12 @@ def fit_one_nuisance_feature(
         .rename(columns={"log_joint": "log_marginal"})
     )
     mu_posterior["post_weight"] = np.exp(
-        mu_posterior["log_marginal"].to_numpy(float) - log_m01
+        mu_posterior["log_marginal"].to_numpy(float) - log_feature_evidence
     )
     mu_posterior["log_post_density"] = (
         mu_posterior["log_marginal"].to_numpy(float)
         - np.log(mu_posterior["cell_width"].to_numpy(float))
-        - log_m01
+        - log_feature_evidence
     )
     delta_posterior = (
         parameter_grid.groupby("delta", sort=True, as_index=False)["log_joint"]
@@ -274,7 +274,7 @@ def fit_one_nuisance_feature(
         .rename(columns={"log_joint": "log_marginal"})
     )
     delta_posterior["post_weight"] = np.exp(
-        delta_posterior["log_marginal"].to_numpy(float) - log_m01
+        delta_posterior["log_marginal"].to_numpy(float) - log_feature_evidence
     )
     if not np.isclose(
         mu_posterior["post_weight"].sum(), 1.0, rtol=0.0, atol=1e-10
@@ -294,8 +294,8 @@ def fit_one_nuisance_feature(
     )
     return {
         "sigma2": sigma2,
-        "log_m00": log_m00,
-        "log_m01": log_m01,
+        "log_m00": log_background_evidence,
+        "log_m01": log_feature_evidence,
         "mu_hat": mu_hat,
         "delta_hat": delta_hat,
         "delta_grid": delta_grid.copy(),
