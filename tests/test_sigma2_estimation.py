@@ -19,8 +19,7 @@ from meldz.model import (
 
 FIXTURE = (
     Path(__file__).resolve().parents[1]
-    / "validation"
-    / "r_parity"
+    / "tests"
     / "fixtures"
     / "spec_00033"
 )

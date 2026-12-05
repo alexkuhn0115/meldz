@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 from meldz import model
 
-FIXTURE = Path(__file__).resolve().parents[1] / "validation/r_parity/fixtures/spec_00033"
+FIXTURE = Path(__file__).resolve().parents[1] / "tests/fixtures/spec_00033"
 
 
 class GaussianEvidenceUpdateTests(unittest.TestCase):

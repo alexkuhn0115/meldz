@@ -1,6 +1,5 @@
 import unittest
 from pathlib import Path
-import subprocess
 import sys
 
 import numpy as np
@@ -159,35 +158,10 @@ class JWSTSetupTests(unittest.TestCase):
                 observed_intervals=[(0.95, 1.2), (1.7, 2.0)],
             )
 
-    def test_fit_jwst_spectrum_example_has_help(self):
-        completed = subprocess.run(
-            [
-                sys.executable,
-                str(ROOT / "validation" / "r_parity" / "scripts" / "fit_jwst_spectrum.py"),
-                "--help",
-            ],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-
-        self.assertIn("prepared JWST spectrum", completed.stdout)
-        self.assertIn("--prepared-csv", completed.stdout)
-        self.assertIn("--object-id", completed.stdout)
-        self.assertIn("--observed-interval", completed.stdout)
-
-    def test_fit_jwst_spectrum_example_writes_posterior_odds_outputs(self):
-        script = (ROOT / "validation" / "r_parity" / "scripts" / "fit_jwst_spectrum.py").read_text()
-
-        self.assertIn("delta_prior_weights=setup.delta_prior_weights", script)
-        self.assertIn("posterior_odds_sensitivity.csv", script)
-        self.assertIn("posterior_odds_sensitivity.png", script)
-        self.assertIn("plot_posterior_odds_sensitivity", script)
-
     def test_public_jwst_setup_matches_r_parity_hyperparams(self):
         raw = meldz.prepare_jwst_dat_batch(
-            ROOT / "validation" / "r_parity" / "raw_jwst_dat",
-            redshifts=ROOT / "validation" / "r_parity" / "raw_jwst_dat" / "redshifts.dat",
+            ROOT / "tests" / "fixtures" / "raw_jwst_dat",
+            redshifts=ROOT / "tests" / "fixtures" / "raw_jwst_dat" / "redshifts.dat",
         )
 
         for object_id, spec_name in [
@@ -199,7 +173,7 @@ class JWSTSetupTests(unittest.TestCase):
                 data = raw.loc[raw["object_id"] == object_id].reset_index(drop=True)
                 setup = meldz.build_legacy_jwst_setup(data)
                 expected, expected_basis = load_hyperparams_from_fixture(
-                    ROOT / "validation" / "r_parity" / "fixtures" / spec_name
+                    ROOT / "tests" / "fixtures" / spec_name
                 )
 
                 got = setup.hyperparams
@@ -320,8 +294,8 @@ class JWSTSetupTests(unittest.TestCase):
 
     def test_load_prepared_spectrum_preserves_zero_padded_object_ids(self):
         prepared = meldz.prepare_jwst_dat_batch(
-            ROOT / "validation" / "r_parity" / "raw_jwst_dat",
-            redshifts=ROOT / "validation" / "r_parity" / "raw_jwst_dat" / "redshifts.dat",
+            ROOT / "tests" / "fixtures" / "raw_jwst_dat",
+            redshifts=ROOT / "tests" / "fixtures" / "raw_jwst_dat" / "redshifts.dat",
         )
         path = ROOT / "outputs" / "test_prepared_roundtrip.csv"
         path.parent.mkdir(parents=True, exist_ok=True)
