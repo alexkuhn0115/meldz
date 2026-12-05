@@ -71,7 +71,7 @@ applies. The default reporting rule requires `p(MZ) > 0.9973`.
 
 ## Documentation
 
-- [Batch walkthrough](examples/jwst_single_spectrum_walkthrough.ipynb):
+- [Batch walkthrough](examples/jwst_meldz_example.ipynb):
   load three synthetic FITS spectra, fit all four models, and inspect model
   probabilities, redshift uncertainty, fitted spectra, and predictive checks.
 - [JWST/NIRISS workflow](WORKFLOW.md): input preparation, configuration,

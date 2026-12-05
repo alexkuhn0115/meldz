@@ -21,10 +21,10 @@ conda env update -f environment.yml
 ```
 
 The optional R-backed eta-moment backend and R-dependent validation tooling live
-in `environment-validation-r.yml`:
+in `validation/r_parity/environment-validation-r.yml`:
 
 ```bash
-conda env update -f environment-validation-r.yml
+conda env update -f validation/r_parity/environment-validation-r.yml
 python3 -m pip install -e ".[r]"
 ```
 

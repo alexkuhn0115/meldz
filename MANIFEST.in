@@ -1,4 +1,4 @@
 include WORKFLOW.md
 include environment.yml
 recursive-include examples *.ipynb *.fits
-recursive-include validation/r_parity *.md *.py *.csv *.rds *.dat
+recursive-include validation/r_parity *.md *.py *.csv *.rds *.dat *.yml

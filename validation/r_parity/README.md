@@ -15,7 +15,7 @@ current package defaults. Current regression tests live in the repository's
 The commands below run from the repository root. The prepared-data command-line
 example uses `fit_composite_linedet` explicitly to retain its historical
 three-model interpretation; the current four-model workflow is in the
-[batch walkthrough](../../examples/jwst_single_spectrum_walkthrough.ipynb).
+[batch walkthrough](../../examples/jwst_meldz_example.ipynb).
 
 ## Fixtures
 
@@ -73,7 +73,7 @@ R is not required for standard MELDz runs or the fast parity checks. The
 optional `rpy2-tmvtnorm` backend is available for validation and development:
 
 ```bash
-conda env update -f environment-validation-r.yml
+conda env update -f validation/r_parity/environment-validation-r.yml
 python3 -m pip install -e ".[r]"
 ```
 
