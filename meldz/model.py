@@ -30,18 +30,7 @@ TRUNCATED_MVN_REJECTION_MAX_DRAWS = 10000
 TRUNCATED_MVN_GIBBS_BURNIN = 100
 
 
-def _resolve_parallel_blas_threads(n_jobs, blas_threads):
-    if n_jobs > 1 and blas_threads is None:
-        return 1
-    if n_jobs > 1 and blas_threads != 1:
-        warnings.warn(
-            "Running a parallel MELDz fit with BLAS/LAPACK threads set above 1 "
-            "can oversubscribe CPU cores and slow the fit. Use blas_threads=1 "
-            "unless you have a specific reason to override it.",
-            RuntimeWarning,
-            stacklevel=3,
-        )
-    return blas_threads
+# Model configuration
 
 
 @dataclass(frozen=True)
@@ -193,6 +182,181 @@ class Hyperparams:
                 )
 
 
+# Main redshift-linked fit
+
+
+def fit_linedet_grid(
+    y,
+    hyperparams,
+    zeta_grid,
+    delta_grid,
+    sigma2=None,
+    zeta_resolution=0.001,
+    cov_case=1,
+    eta_moment_backend="auto",
+    cred_mass=THREE_SIGMA_CRED_MASS,
+    n_jobs=1,
+    chunk_size=None,
+    mvn_cdf_options=None,
+    blas_threads=None,
+    sigma2_null=None,
+    sigma2_convention="model_specific",
+    sigma2_lower_bound=0.0,
+    delta_prior_weights=None,
+):
+    blas_threads = _resolve_parallel_blas_threads(n_jobs, blas_threads)
+    if sigma2_convention not in {"model_specific", "shared_m1"}:
+        raise ValueError(
+            "sigma2_convention must be 'model_specific' or 'shared_m1'"
+        )
+    if sigma2 is None:
+        sigma2 = estimate_sigma2(
+            y,
+            hyperparams,
+            cov_case=cov_case,
+            sigma2_lower_bound=sigma2_lower_bound,
+        )
+        sigma2_source = "estimated"
+    else:
+        sigma2 = float(sigma2)
+        sigma2_source = "provided"
+    sigma2_alt = float(sigma2)
+    if sigma2_null is not None:
+        sigma2_null = float(sigma2_null)
+        sigma2_null_source = "provided"
+        sigma2_convention_used = "model_specific"
+    elif sigma2_source == "provided" or sigma2_convention == "shared_m1":
+        sigma2_null = sigma2_alt
+        sigma2_null_source = "reused_m1"
+        sigma2_convention_used = "shared_m1"
+    else:
+        sigma2_null = estimate_null_sigma2(
+            y,
+            hyperparams,
+            cov_case=cov_case,
+            sigma2_lower_bound=sigma2_lower_bound,
+        )
+        sigma2_null_source = "estimated"
+        sigma2_convention_used = "model_specific"
+
+    zeta_grid = np.asarray(zeta_grid, dtype=float)
+    delta_grid = np.asarray(delta_grid, dtype=float)
+    delta_prior_weights = validated_quadrature_weights(
+        delta_grid, delta_prior_weights
+    )
+    param_grid = pd.DataFrame(
+        [(zeta, delta) for zeta in zeta_grid for delta in delta_grid],
+        columns=["zeta", "delta"],
+    )
+    alt_model = compute_null_model(
+        y,
+        hyperparams,
+        sigma2=sigma2_alt,
+        cov_case=cov_case,
+    )
+    null_model = (
+        alt_model
+        if sigma2_null == sigma2_alt
+        else compute_null_model(
+            y,
+            hyperparams,
+            sigma2=sigma2_null,
+            cov_case=cov_case,
+        )
+    )
+    evaluated = evaluate_param_grid_rows(
+        y,
+        hyperparams,
+        param_grid,
+        null_model=alt_model,
+        sigma2=sigma2_alt,
+        zeta_resolution=zeta_resolution,
+        delta_prior_values=delta_grid,
+        delta_prior_weights=delta_prior_weights,
+        n_jobs=n_jobs,
+        chunk_size=chunk_size,
+        mvn_cdf_options=mvn_cdf_options,
+        blas_threads=blas_threads,
+    )
+    summary = summarize_param_grid(evaluated)
+    log_evidence_null = null_model["log_evidence_null"]
+    hpd_set = hpd_grid_multimodal(
+        summary["zeta_posterior"]["zeta"].to_numpy(float),
+        summary["zeta_posterior"]["post_weight"].to_numpy(float),
+        cred_mass=cred_mass,
+        cell_width=zeta_resolution,
+    )
+    delta_summary = estimate_delta_at_zeta(
+        y,
+        hyperparams,
+        zeta=summary["zeta_hat"],
+        delta_grid=delta_grid,
+        null_model=alt_model,
+        sigma2=sigma2_alt,
+        delta_prior_weights=delta_prior_weights,
+    )
+    fit_point = compute_alt_loge_point(
+        y,
+        hyperparams,
+        zeta=summary["zeta_hat"],
+        delta=delta_summary["delta_hat"],
+        null_model=alt_model,
+        sigma2=sigma2_alt,
+    )
+    eta_fit, eta_fit_backend = truncated_eta_mean_from_alt_result(
+        fit_point,
+        eta_moment_backend=eta_moment_backend,
+    )
+    background = compute_background_posterior(hyperparams, alt_model)
+    eta_summary = estimate_eta_at_zeta(
+        y,
+        hyperparams,
+        zeta=summary["zeta_hat"],
+        delta_grid=delta_grid,
+        null_model=alt_model,
+        sigma2=sigma2_alt,
+        eta_moment_backend=eta_moment_backend,
+        delta_prior_weights=delta_prior_weights,
+    )
+
+    return {
+        "log_BF": summary["log_evidence_alt"] - log_evidence_null,
+        "log_evidence_alt": summary["log_evidence_alt"],
+        "log_evidence_null": log_evidence_null,
+        "zeta_hat": summary["zeta_hat"],
+        "zeta_post_mean": summary["zeta_post_mean"],
+        "hpd_set": hpd_set,
+        "delta_hat": delta_summary["delta_hat"],
+        "delta_weights": delta_summary["delta_weights"],
+        "delta_grid": delta_grid.copy(),
+        "delta_prior_weights": delta_prior_weights.copy(),
+        "alpha_hat": background["alpha_hat"],
+        "alpha_var": background["alpha_var"],
+        "beta_hat": background["beta_hat"],
+        "beta_var": background["beta_var"],
+        "eta_hat": eta_summary["eta_hat"],
+        "eta_fit": eta_fit,
+        "eta_fit_moment_backend": eta_fit_backend,
+        "eta_means_by_delta": eta_summary["eta_means_by_delta"],
+        "eta_moment_backend": eta_summary["eta_moment_backend"],
+        "eta_ls": fit_point["eta_ls"],
+        "W": fit_point["W"],
+        "zeta_posterior": summary["zeta_posterior"],
+        "param_grid": evaluated,
+        "null_model": null_model,
+        "alt_model": alt_model,
+        "sigma2": sigma2_alt,
+        "sigma2_alt": sigma2_alt,
+        "sigma2_null": float(sigma2_null),
+        "sigma2_convention": sigma2_convention_used,
+        "sigma2_source": sigma2_source,
+        "sigma2_null_source": sigma2_null_source,
+    }
+
+
+# Design matrices and physical constraints
+
+
 def lab_to_shift(lab, z):
     return (1.0 + z) * np.asarray(lab, dtype=float)
 
@@ -283,6 +447,23 @@ def active_line_intensities(hyperparams, zeta, eta_free):
     return pd.DataFrame(rows)
 
 
+def _line_catalog_index(hyperparams, identity):
+    name, wavelength = identity
+    matches = [
+        index + 1
+        for index, (candidate_name, candidate_wavelength) in enumerate(
+            zip(hyperparams.lines, hyperparams.lab)
+        )
+        if candidate_name == name
+        and np.isclose(candidate_wavelength, wavelength, rtol=0.0, atol=5.0e-8)
+    ]
+    if len(matches) > 1:
+        raise ValueError(
+            f"line identity {name} at {wavelength} microns is not unique"
+        )
+    return matches[0] if matches else None
+
+
 def remove_redundant_unit_rows(matrix, tol=1.0e-12):
     keep = np.ones(matrix.shape[0], dtype=bool)
     for j in range(matrix.shape[1]):
@@ -301,23 +482,6 @@ def remove_redundant_unit_rows(matrix, tol=1.0e-12):
                 if has_extra:
                     keep[unit_row] = False
     return matrix[keep]
-
-
-def _line_catalog_index(hyperparams, identity):
-    name, wavelength = identity
-    matches = [
-        index + 1
-        for index, (candidate_name, candidate_wavelength) in enumerate(
-            zip(hyperparams.lines, hyperparams.lab)
-        )
-        if candidate_name == name
-        and np.isclose(candidate_wavelength, wavelength, rtol=0.0, atol=5.0e-8)
-    ]
-    if len(matches) > 1:
-        raise ValueError(
-            f"line identity {name} at {wavelength} microns is not unique"
-        )
-    return matches[0] if matches else None
 
 
 def get_constraints(active_idx, hyperparams):
@@ -510,6 +674,30 @@ def compute_phi_matrix(zeta, delta, hyperparams):
     return np.column_stack(columns)
 
 
+def average_line_profiles_over_cells(hyperparams):
+    """Use Gaussian averages over midpoint cells inferred within each region.
+
+    This is an observation-model sensitivity option, not a claim about how the
+    extraction software constructs its flux estimates.
+    """
+    labels = hyperparams.background_region_labels
+    if labels is None:
+        raise ValueError("cell averaging requires observed region labels")
+    lower, upper = np.empty_like(hyperparams.lambdas), np.empty_like(hyperparams.lambdas)
+    for region in np.unique(labels):
+        rows = np.flatnonzero(labels == region)
+        wave = hyperparams.lambdas[rows]
+        if len(wave) < 2 or np.any(np.diff(wave) <= 0):
+            raise ValueError("cell averaging requires increasing wavelengths within each region")
+        edges = np.r_[wave[0]-(wave[1]-wave[0])/2, (wave[:-1]+wave[1:])/2,
+                      wave[-1]+(wave[-1]-wave[-2])/2]
+        lower[rows], upper[rows] = edges[:-1], edges[1:]
+    return replace(hyperparams, profile_cell_lower=lower, profile_cell_upper=upper)
+
+
+# Gaussian likelihood and analytic marginalization
+
+
 def covariance_diag(hyperparams, sigma2, cov_case):
     if cov_case == 1:
         return sigma2 + hyperparams.err**2
@@ -604,360 +792,6 @@ def compute_background_posterior(hyperparams, null_model):
         "beta_hat": beta_hat,
         "beta_var": beta_var,
     }
-
-
-def estimate_sigma2(
-    y,
-    hyperparams,
-    cov_case=1,
-    sigma2_lower_bound=0.0,
-    return_diagnostics=False,
-):
-    """Profile the noise scale, optionally subject to a nonnegative floor."""
-    sigma2_lower_bound = float(sigma2_lower_bound)
-    if not np.isfinite(sigma2_lower_bound) or sigma2_lower_bound < 0.0:
-        raise ValueError("sigma2_lower_bound must be finite and nonnegative")
-    if cov_case == 4:
-        if return_diagnostics:
-            return 1.0, {"method": "fixed", "n_starts": 0}
-        return 1.0
-
-    y = np.asarray(y, dtype=float)
-    n = y.size
-    ones = np.ones((n, 1))
-    X = _background_basis_from_hyperparams(hyperparams)
-
-    def neg_log_lik(par):
-        sigma2, zeta, delta = par
-        try:
-            C_diag = covariance_diag(hyperparams, sigma2, cov_case)
-            C_inv_diag = 1.0 / C_diag
-
-            denom = float((ones.T @ (C_inv_diag[:, None] * ones)).item())
-            P_ones = ones @ (ones.T * C_inv_diag) / denom
-            M_ones = np.eye(n) - P_ones
-            X_perp = M_ones @ X
-
-            Xt_Cinv_X = X_perp.T @ (C_inv_diag[:, None] * X_perp)
-            P_X_perp = X_perp @ np.linalg.solve(
-                Xt_Cinv_X,
-                X_perp.T * C_inv_diag,
-            )
-            M_X_perp = np.eye(n) - P_X_perp
-
-            alpha_ls = float(((ones.T @ (C_inv_diag * y)) / denom).item())
-            beta_ls = np.linalg.solve(
-                Xt_Cinv_X,
-                X_perp.T @ (C_inv_diag * (y - alpha_ls)),
-            )
-
-            W = compute_phi_matrix(zeta, delta, hyperparams)
-            W_orth = M_X_perp @ M_ones @ W
-            eta_residual = y - alpha_ls - X_perp @ beta_ls
-            WSigma, bSigma = _whiten_eta_system(
-                W_orth,
-                eta_residual,
-                C_inv_diag,
-            )
-            A = WSigma.T @ WSigma
-            b = WSigma.T @ bSigma
-            eta_ls = np.linalg.solve(A, b)
-
-            m_ls = alpha_ls + X_perp @ beta_ls + W_orth @ eta_ls
-            log_det = np.sum(np.log(C_diag))
-            quad_form = np.sum((y - m_ls) ** 2 / C_diag)
-            return float(0.5 * (log_det + quad_form + n * np.log(2.0 * np.pi)))
-        except (ValueError, np.linalg.LinAlgError, FloatingPointError):
-            return 1.0e12
-
-    zeta_lower = float(hyperparams.zmin)
-    zeta_upper = float(hyperparams.zmax)
-    bounds = [
-        (sigma2_lower_bound, None),
-        (zeta_lower, zeta_upper),
-        (1.0, 3.0),
-    ]
-    zeta_starts = np.arange(
-        zeta_lower + SIGMA2_ZETA_START_SPACING,
-        zeta_upper,
-        SIGMA2_ZETA_START_SPACING,
-    )
-    if zeta_starts.size == 0:
-        zeta_starts = np.array([0.5 * (zeta_lower + zeta_upper)])
-
-    def optimize_from_starts(method):
-        candidates = []
-        for start_zeta in zeta_starts:
-            initial = np.array(
-                [
-                    max(1.0, sigma2_lower_bound),
-                    start_zeta,
-                    SIGMA2_DELTA_START,
-                ]
-            )
-            candidate = minimize(
-                neg_log_lik,
-                x0=initial,
-                method=method,
-                bounds=bounds,
-            )
-            if (
-                candidate.success
-                and np.isfinite(candidate.fun)
-                and float(candidate.fun) < 1.0e12
-                and np.isfinite(candidate.x).all()
-            ):
-                candidates.append((float(candidate.fun), float(start_zeta), candidate))
-        return candidates
-
-    method = SIGMA2_PRIMARY_OPTIMIZER
-    candidates = optimize_from_starts(method)
-    n_primary_successful = len(candidates)
-    if not candidates:
-        method = SIGMA2_FALLBACK_OPTIMIZER
-        candidates = optimize_from_starts(method)
-    if not candidates:
-        raise RuntimeError("sigma2 optimization failed from all starts")
-
-    _, selected_start, result = min(candidates, key=lambda item: item[0])
-    sigma2 = float(result.x[0])
-    if not np.isfinite(sigma2) or sigma2 < sigma2_lower_bound:
-        raise RuntimeError("sigma2 optimization returned an invalid value")
-    diagnostics = {
-        "method": method,
-        "n_starts": int(zeta_starts.size),
-        "n_primary_successful_starts": int(n_primary_successful),
-        "n_successful_starts": int(len(candidates)),
-        "start_zeta": float(selected_start),
-        "zeta": float(result.x[1]),
-        "delta": float(result.x[2]),
-        "objective": float(result.fun),
-    }
-    if return_diagnostics:
-        return sigma2, diagnostics
-    return sigma2
-
-
-def estimate_null_sigma2(
-    y,
-    hyperparams,
-    cov_case=1,
-    sigma2_lower_bound=0.0,
-):
-    """Profile the scalar covariance parameter under the no-line model."""
-    sigma2_lower_bound = float(sigma2_lower_bound)
-    if not np.isfinite(sigma2_lower_bound) or sigma2_lower_bound < 0.0:
-        raise ValueError("sigma2_lower_bound must be finite and nonnegative")
-    if cov_case == 4:
-        return 1.0
-
-    y = np.asarray(y, dtype=float)
-    if y.ndim != 1 or y.size != len(hyperparams.lambdas):
-        raise ValueError("y must have one entry per wavelength")
-    X = _background_basis_from_hyperparams(hyperparams)
-    design = np.column_stack((np.ones(y.size), X))
-
-    def negative_profile_log_likelihood(value):
-        sigma2 = float(value)
-        try:
-            variance = covariance_diag(hyperparams, sigma2, cov_case)
-            inverse_variance = 1.0 / variance
-            weighted_design = design * np.sqrt(inverse_variance)[:, None]
-            weighted_response = y * np.sqrt(inverse_variance)
-            coefficients = np.linalg.lstsq(
-                weighted_design,
-                weighted_response,
-                rcond=None,
-            )[0]
-            residual = y - design @ coefficients
-            return float(
-                0.5
-                * (
-                    np.log(variance).sum()
-                    + np.sum(residual**2 / variance)
-                    + y.size * np.log(2.0 * np.pi)
-                )
-            )
-        except (ValueError, np.linalg.LinAlgError, FloatingPointError):
-            return np.inf
-
-    if cov_case == 2:
-        scale_guess = float(
-            np.var(y) / max(np.median(np.asarray(hyperparams.err) ** 2), 1.0e-12)
-        )
-    else:
-        scale_guess = float(np.var(y))
-    upper = max(
-        sigma2_lower_bound + 1.0,
-        100.0 * scale_guess,
-        100.0 * float(np.max(np.asarray(hyperparams.err) ** 2)),
-    )
-    optimized = minimize_scalar(
-        negative_profile_log_likelihood,
-        method="bounded",
-        bounds=(sigma2_lower_bound, upper),
-        options={"xatol": 1.0e-10},
-    )
-    candidates = [
-        (
-            sigma2_lower_bound,
-            negative_profile_log_likelihood(sigma2_lower_bound),
-        )
-    ]
-    if optimized.success:
-        candidates.append((float(optimized.x), float(optimized.fun)))
-    sigma2, objective = min(candidates, key=lambda item: item[1])
-    if not np.isfinite([sigma2, objective]).all():
-        raise RuntimeError("null sigma2 optimization failed")
-    return float(sigma2)
-
-
-def mvn_upper_orthant_logprob(mean, cov, lower, options=None):
-    mean = np.asarray(mean, dtype=float)
-    cov = np.asarray(cov, dtype=float)
-    lower = np.asarray(lower, dtype=float)
-    if options is None:
-        options = STRICT_MVN_CDF_OPTIONS
-    upper = np.full(mean.size, np.inf)
-    prob = multivariate_normal.cdf(
-        upper,
-        mean=mean,
-        cov=cov,
-        allow_singular=False,
-        lower_limit=lower,
-        maxpts=options["maxpts"],
-        abseps=options["abseps"],
-        releps=options["releps"],
-    )
-    return float(np.log(max(prob, np.finfo(float).tiny)))
-
-
-def mvn_upper_orthant_mean(mean, cov, lower, rel_step=1.0e-4):
-    mean = np.asarray(mean, dtype=float)
-    cov = np.asarray(cov, dtype=float)
-    lower = np.asarray(lower, dtype=float)
-    grad = np.zeros(mean.size)
-    for i in range(mean.size):
-        step = rel_step * max(1.0, abs(mean[i]))
-        shift = np.zeros(mean.size)
-        shift[i] = step
-        logp_plus = mvn_upper_orthant_logprob(mean + shift, cov, lower)
-        logp_minus = mvn_upper_orthant_logprob(mean - shift, cov, lower)
-        grad[i] = (logp_plus - logp_minus) / (2.0 * step)
-    return mean + cov @ grad
-
-
-def mvn_upper_orthant_mean_analytic_gradient(mean, cov, lower):
-    mean = np.asarray(mean, dtype=float)
-    cov = np.asarray(cov, dtype=float)
-    lower = np.asarray(lower, dtype=float)
-    log_prob = mvn_upper_orthant_logprob(mean, cov, lower)
-    prob = max(np.exp(log_prob), np.finfo(float).tiny)
-
-    grad = np.zeros(mean.size)
-    for i in range(mean.size):
-        var_i = cov[i, i]
-        sd_i = np.sqrt(var_i)
-        boundary_density = norm.pdf(lower[i], loc=mean[i], scale=sd_i)
-        if mean.size == 1:
-            cond_prob = 1.0
-        else:
-            keep = np.array([j for j in range(mean.size) if j != i])
-            cov_keep_i = cov[keep, i]
-            cond_mean = mean[keep] + cov_keep_i / var_i * (lower[i] - mean[i])
-            cond_cov = cov[np.ix_(keep, keep)] - np.outer(cov_keep_i, cov_keep_i) / var_i
-            cond_prob = np.exp(
-                mvn_upper_orthant_logprob(cond_mean, cond_cov, lower[keep])
-            )
-        grad[i] = boundary_density * cond_prob / prob
-    return mean + cov @ grad
-
-
-def rpy2_tmvtnorm_upper_orthant_mean(mean, cov, lower):
-    try:
-        import rpy2.robjects as ro
-        from rpy2.robjects.packages import importr
-    except ImportError as exc:
-        raise RuntimeError("rpy2-tmvtnorm backend requires rpy2") from exc
-
-    try:
-        tmvtnorm = importr("tmvtnorm")
-    except Exception as exc:
-        raise RuntimeError("rpy2-tmvtnorm backend requires the R package tmvtnorm") from exc
-
-    mean = np.asarray(mean, dtype=float)
-    cov = np.asarray(cov, dtype=float)
-    lower = np.asarray(lower, dtype=float)
-    upper = np.full(mean.size, np.inf)
-    sigma = ro.r.matrix(
-        ro.FloatVector(cov.ravel(order="F")),
-        nrow=cov.shape[0],
-        ncol=cov.shape[1],
-    )
-    result = tmvtnorm.mtmvnorm(
-        mean=ro.FloatVector(mean),
-        sigma=sigma,
-        lower=ro.FloatVector(lower),
-        upper=ro.FloatVector(upper),
-    )
-    return np.asarray(result.rx2("tmean"), dtype=float)
-
-
-def truncnorm_package_upper_orthant_mean(mean, cov, lower):
-    try:
-        import truncnorm
-    except ImportError as exc:
-        raise RuntimeError("truncnorm-package backend requires the Python package truncnorm") from exc
-
-    moments = truncnorm.moments(
-        np.asarray(mean, dtype=float),
-        np.asarray(cov, dtype=float),
-        np.asarray(lower, dtype=float),
-        None,
-        1,
-    )
-    return np.asarray(moments[1], dtype=float)
-
-
-def _require_finite_truncated_mean(value, backend):
-    value = np.asarray(value, dtype=float)
-    if not np.all(np.isfinite(value)):
-        raise RuntimeError(f"{backend} returned nonfinite truncated-normal moments")
-    return value, backend
-
-
-def truncated_mvn_mean(mean, cov, lower, backend="auto"):
-    if backend == "analytic-gradient":
-        return _require_finite_truncated_mean(
-            mvn_upper_orthant_mean_analytic_gradient(mean, cov, lower),
-            "analytic-gradient",
-        )
-    if backend == "truncnorm-package":
-        return _require_finite_truncated_mean(
-            truncnorm_package_upper_orthant_mean(mean, cov, lower),
-            "truncnorm-package",
-        )
-    if backend == "finite-difference":
-        return _require_finite_truncated_mean(
-            mvn_upper_orthant_mean(mean, cov, lower),
-            "finite-difference",
-        )
-    if backend == "rpy2-tmvtnorm":
-        return _require_finite_truncated_mean(
-            rpy2_tmvtnorm_upper_orthant_mean(mean, cov, lower),
-            "rpy2-tmvtnorm",
-        )
-    if backend == "auto":
-        # Production fallback only. The R and finite-difference implementations
-        # remain available when requested explicitly for parity and diagnostics.
-        for candidate in AUTO_ETA_MOMENT_BACKENDS:
-            try:
-                return truncated_mvn_mean(mean, cov, lower, backend=candidate)
-            except RuntimeError:
-                continue
-    raise ValueError(
-        "eta moment backend must be 'auto', 'analytic-gradient', 'finite-difference', 'rpy2-tmvtnorm', or 'truncnorm-package'"
-    )
 
 
 def log_mvn_density(y, mean, cov):
@@ -1181,6 +1015,539 @@ def compute_alt_loge_point(
     }
 
 
+# Truncated-normal probabilities and moments
+
+
+def mvn_upper_orthant_logprob(mean, cov, lower, options=None):
+    mean = np.asarray(mean, dtype=float)
+    cov = np.asarray(cov, dtype=float)
+    lower = np.asarray(lower, dtype=float)
+    if options is None:
+        options = STRICT_MVN_CDF_OPTIONS
+    upper = np.full(mean.size, np.inf)
+    prob = multivariate_normal.cdf(
+        upper,
+        mean=mean,
+        cov=cov,
+        allow_singular=False,
+        lower_limit=lower,
+        maxpts=options["maxpts"],
+        abseps=options["abseps"],
+        releps=options["releps"],
+    )
+    return float(np.log(max(prob, np.finfo(float).tiny)))
+
+
+def truncated_mvn_mean(mean, cov, lower, backend="auto"):
+    if backend == "analytic-gradient":
+        return _require_finite_truncated_mean(
+            mvn_upper_orthant_mean_analytic_gradient(mean, cov, lower),
+            "analytic-gradient",
+        )
+    if backend == "truncnorm-package":
+        return _require_finite_truncated_mean(
+            truncnorm_package_upper_orthant_mean(mean, cov, lower),
+            "truncnorm-package",
+        )
+    if backend == "finite-difference":
+        return _require_finite_truncated_mean(
+            mvn_upper_orthant_mean(mean, cov, lower),
+            "finite-difference",
+        )
+    if backend == "rpy2-tmvtnorm":
+        return _require_finite_truncated_mean(
+            rpy2_tmvtnorm_upper_orthant_mean(mean, cov, lower),
+            "rpy2-tmvtnorm",
+        )
+    if backend == "auto":
+        # Production fallback only. The R and finite-difference implementations
+        # remain available when requested explicitly for parity and diagnostics.
+        for candidate in AUTO_ETA_MOMENT_BACKENDS:
+            try:
+                return truncated_mvn_mean(mean, cov, lower, backend=candidate)
+            except RuntimeError:
+                continue
+    raise ValueError(
+        "eta moment backend must be 'auto', 'analytic-gradient', 'finite-difference', 'rpy2-tmvtnorm', or 'truncnorm-package'"
+    )
+
+
+def mvn_upper_orthant_mean(mean, cov, lower, rel_step=1.0e-4):
+    mean = np.asarray(mean, dtype=float)
+    cov = np.asarray(cov, dtype=float)
+    lower = np.asarray(lower, dtype=float)
+    grad = np.zeros(mean.size)
+    for i in range(mean.size):
+        step = rel_step * max(1.0, abs(mean[i]))
+        shift = np.zeros(mean.size)
+        shift[i] = step
+        logp_plus = mvn_upper_orthant_logprob(mean + shift, cov, lower)
+        logp_minus = mvn_upper_orthant_logprob(mean - shift, cov, lower)
+        grad[i] = (logp_plus - logp_minus) / (2.0 * step)
+    return mean + cov @ grad
+
+
+def mvn_upper_orthant_mean_analytic_gradient(mean, cov, lower):
+    mean = np.asarray(mean, dtype=float)
+    cov = np.asarray(cov, dtype=float)
+    lower = np.asarray(lower, dtype=float)
+    log_prob = mvn_upper_orthant_logprob(mean, cov, lower)
+    prob = max(np.exp(log_prob), np.finfo(float).tiny)
+
+    grad = np.zeros(mean.size)
+    for i in range(mean.size):
+        var_i = cov[i, i]
+        sd_i = np.sqrt(var_i)
+        boundary_density = norm.pdf(lower[i], loc=mean[i], scale=sd_i)
+        if mean.size == 1:
+            cond_prob = 1.0
+        else:
+            keep = np.array([j for j in range(mean.size) if j != i])
+            cov_keep_i = cov[keep, i]
+            cond_mean = mean[keep] + cov_keep_i / var_i * (lower[i] - mean[i])
+            cond_cov = cov[np.ix_(keep, keep)] - np.outer(cov_keep_i, cov_keep_i) / var_i
+            cond_prob = np.exp(
+                mvn_upper_orthant_logprob(cond_mean, cond_cov, lower[keep])
+            )
+        grad[i] = boundary_density * cond_prob / prob
+    return mean + cov @ grad
+
+
+def truncnorm_package_upper_orthant_mean(mean, cov, lower):
+    try:
+        import truncnorm
+    except ImportError as exc:
+        raise RuntimeError("truncnorm-package backend requires the Python package truncnorm") from exc
+
+    moments = truncnorm.moments(
+        np.asarray(mean, dtype=float),
+        np.asarray(cov, dtype=float),
+        np.asarray(lower, dtype=float),
+        None,
+        1,
+    )
+    return np.asarray(moments[1], dtype=float)
+
+
+def rpy2_tmvtnorm_upper_orthant_mean(mean, cov, lower):
+    try:
+        import rpy2.robjects as ro
+        from rpy2.robjects.packages import importr
+    except ImportError as exc:
+        raise RuntimeError("rpy2-tmvtnorm backend requires rpy2") from exc
+
+    try:
+        tmvtnorm = importr("tmvtnorm")
+    except Exception as exc:
+        raise RuntimeError("rpy2-tmvtnorm backend requires the R package tmvtnorm") from exc
+
+    mean = np.asarray(mean, dtype=float)
+    cov = np.asarray(cov, dtype=float)
+    lower = np.asarray(lower, dtype=float)
+    upper = np.full(mean.size, np.inf)
+    sigma = ro.r.matrix(
+        ro.FloatVector(cov.ravel(order="F")),
+        nrow=cov.shape[0],
+        ncol=cov.shape[1],
+    )
+    result = tmvtnorm.mtmvnorm(
+        mean=ro.FloatVector(mean),
+        sigma=sigma,
+        lower=ro.FloatVector(lower),
+        upper=ro.FloatVector(upper),
+    )
+    return np.asarray(result.rx2("tmean"), dtype=float)
+
+
+def _require_finite_truncated_mean(value, backend):
+    value = np.asarray(value, dtype=float)
+    if not np.all(np.isfinite(value)):
+        raise RuntimeError(f"{backend} returned nonfinite truncated-normal moments")
+    return value, backend
+
+
+# Variance estimation
+
+
+def estimate_sigma2(
+    y,
+    hyperparams,
+    cov_case=1,
+    sigma2_lower_bound=0.0,
+    return_diagnostics=False,
+):
+    """Profile the noise scale, optionally subject to a nonnegative floor."""
+    sigma2_lower_bound = float(sigma2_lower_bound)
+    if not np.isfinite(sigma2_lower_bound) or sigma2_lower_bound < 0.0:
+        raise ValueError("sigma2_lower_bound must be finite and nonnegative")
+    if cov_case == 4:
+        if return_diagnostics:
+            return 1.0, {"method": "fixed", "n_starts": 0}
+        return 1.0
+
+    y = np.asarray(y, dtype=float)
+    n = y.size
+    ones = np.ones((n, 1))
+    X = _background_basis_from_hyperparams(hyperparams)
+
+    def neg_log_lik(par):
+        sigma2, zeta, delta = par
+        try:
+            C_diag = covariance_diag(hyperparams, sigma2, cov_case)
+            C_inv_diag = 1.0 / C_diag
+
+            denom = float((ones.T @ (C_inv_diag[:, None] * ones)).item())
+            P_ones = ones @ (ones.T * C_inv_diag) / denom
+            M_ones = np.eye(n) - P_ones
+            X_perp = M_ones @ X
+
+            Xt_Cinv_X = X_perp.T @ (C_inv_diag[:, None] * X_perp)
+            P_X_perp = X_perp @ np.linalg.solve(
+                Xt_Cinv_X,
+                X_perp.T * C_inv_diag,
+            )
+            M_X_perp = np.eye(n) - P_X_perp
+
+            alpha_ls = float(((ones.T @ (C_inv_diag * y)) / denom).item())
+            beta_ls = np.linalg.solve(
+                Xt_Cinv_X,
+                X_perp.T @ (C_inv_diag * (y - alpha_ls)),
+            )
+
+            W = compute_phi_matrix(zeta, delta, hyperparams)
+            W_orth = M_X_perp @ M_ones @ W
+            eta_residual = y - alpha_ls - X_perp @ beta_ls
+            WSigma, bSigma = _whiten_eta_system(
+                W_orth,
+                eta_residual,
+                C_inv_diag,
+            )
+            A = WSigma.T @ WSigma
+            b = WSigma.T @ bSigma
+            eta_ls = np.linalg.solve(A, b)
+
+            m_ls = alpha_ls + X_perp @ beta_ls + W_orth @ eta_ls
+            log_det = np.sum(np.log(C_diag))
+            quad_form = np.sum((y - m_ls) ** 2 / C_diag)
+            return float(0.5 * (log_det + quad_form + n * np.log(2.0 * np.pi)))
+        except (ValueError, np.linalg.LinAlgError, FloatingPointError):
+            return 1.0e12
+
+    zeta_lower = float(hyperparams.zmin)
+    zeta_upper = float(hyperparams.zmax)
+    bounds = [
+        (sigma2_lower_bound, None),
+        (zeta_lower, zeta_upper),
+        (1.0, 3.0),
+    ]
+    zeta_starts = np.arange(
+        zeta_lower + SIGMA2_ZETA_START_SPACING,
+        zeta_upper,
+        SIGMA2_ZETA_START_SPACING,
+    )
+    if zeta_starts.size == 0:
+        zeta_starts = np.array([0.5 * (zeta_lower + zeta_upper)])
+
+    def optimize_from_starts(method):
+        candidates = []
+        for start_zeta in zeta_starts:
+            initial = np.array(
+                [
+                    max(1.0, sigma2_lower_bound),
+                    start_zeta,
+                    SIGMA2_DELTA_START,
+                ]
+            )
+            candidate = minimize(
+                neg_log_lik,
+                x0=initial,
+                method=method,
+                bounds=bounds,
+            )
+            if (
+                candidate.success
+                and np.isfinite(candidate.fun)
+                and float(candidate.fun) < 1.0e12
+                and np.isfinite(candidate.x).all()
+            ):
+                candidates.append((float(candidate.fun), float(start_zeta), candidate))
+        return candidates
+
+    method = SIGMA2_PRIMARY_OPTIMIZER
+    candidates = optimize_from_starts(method)
+    n_primary_successful = len(candidates)
+    if not candidates:
+        method = SIGMA2_FALLBACK_OPTIMIZER
+        candidates = optimize_from_starts(method)
+    if not candidates:
+        raise RuntimeError("sigma2 optimization failed from all starts")
+
+    _, selected_start, result = min(candidates, key=lambda item: item[0])
+    sigma2 = float(result.x[0])
+    if not np.isfinite(sigma2) or sigma2 < sigma2_lower_bound:
+        raise RuntimeError("sigma2 optimization returned an invalid value")
+    diagnostics = {
+        "method": method,
+        "n_starts": int(zeta_starts.size),
+        "n_primary_successful_starts": int(n_primary_successful),
+        "n_successful_starts": int(len(candidates)),
+        "start_zeta": float(selected_start),
+        "zeta": float(result.x[1]),
+        "delta": float(result.x[2]),
+        "objective": float(result.fun),
+    }
+    if return_diagnostics:
+        return sigma2, diagnostics
+    return sigma2
+
+
+def estimate_null_sigma2(
+    y,
+    hyperparams,
+    cov_case=1,
+    sigma2_lower_bound=0.0,
+):
+    """Profile the scalar covariance parameter under the no-line model."""
+    sigma2_lower_bound = float(sigma2_lower_bound)
+    if not np.isfinite(sigma2_lower_bound) or sigma2_lower_bound < 0.0:
+        raise ValueError("sigma2_lower_bound must be finite and nonnegative")
+    if cov_case == 4:
+        return 1.0
+
+    y = np.asarray(y, dtype=float)
+    if y.ndim != 1 or y.size != len(hyperparams.lambdas):
+        raise ValueError("y must have one entry per wavelength")
+    X = _background_basis_from_hyperparams(hyperparams)
+    design = np.column_stack((np.ones(y.size), X))
+
+    def negative_profile_log_likelihood(value):
+        sigma2 = float(value)
+        try:
+            variance = covariance_diag(hyperparams, sigma2, cov_case)
+            inverse_variance = 1.0 / variance
+            weighted_design = design * np.sqrt(inverse_variance)[:, None]
+            weighted_response = y * np.sqrt(inverse_variance)
+            coefficients = np.linalg.lstsq(
+                weighted_design,
+                weighted_response,
+                rcond=None,
+            )[0]
+            residual = y - design @ coefficients
+            return float(
+                0.5
+                * (
+                    np.log(variance).sum()
+                    + np.sum(residual**2 / variance)
+                    + y.size * np.log(2.0 * np.pi)
+                )
+            )
+        except (ValueError, np.linalg.LinAlgError, FloatingPointError):
+            return np.inf
+
+    if cov_case == 2:
+        scale_guess = float(
+            np.var(y) / max(np.median(np.asarray(hyperparams.err) ** 2), 1.0e-12)
+        )
+    else:
+        scale_guess = float(np.var(y))
+    upper = max(
+        sigma2_lower_bound + 1.0,
+        100.0 * scale_guess,
+        100.0 * float(np.max(np.asarray(hyperparams.err) ** 2)),
+    )
+    optimized = minimize_scalar(
+        negative_profile_log_likelihood,
+        method="bounded",
+        bounds=(sigma2_lower_bound, upper),
+        options={"xatol": 1.0e-10},
+    )
+    candidates = [
+        (
+            sigma2_lower_bound,
+            negative_profile_log_likelihood(sigma2_lower_bound),
+        )
+    ]
+    if optimized.success:
+        candidates.append((float(optimized.x), float(optimized.fun)))
+    sigma2, objective = min(candidates, key=lambda item: item[1])
+    if not np.isfinite([sigma2, objective]).all():
+        raise RuntimeError("null sigma2 optimization failed")
+    return float(sigma2)
+
+
+# Grid integration and parallel evaluation
+
+
+def evaluate_param_grid_rows(
+    y,
+    hyperparams,
+    grid,
+    null_model,
+    sigma2,
+    zeta_resolution,
+    delta_prior_values,
+    delta_prior_weights=None,
+    n_jobs=1,
+    chunk_size=None,
+    mvn_cdf_options=None,
+    blas_threads=None,
+):
+    grid = grid[["zeta", "delta"]].copy().reset_index(drop=True)
+    if mvn_cdf_options is None:
+        mvn_cdf_options = R_MVN_CDF_OPTIONS
+    alt_context = make_alt_context(y, hyperparams, null_model, sigma2)
+    if n_jobs == 1 or len(grid) == 0:
+        return _evaluate_param_grid_rows_serial(
+            y,
+            hyperparams,
+            grid,
+            null_model,
+            sigma2,
+            zeta_resolution,
+            delta_prior_values,
+            delta_prior_weights,
+            alt_context,
+            mvn_cdf_options,
+        )
+
+    if n_jobs < 1:
+        raise ValueError("n_jobs must be a positive integer")
+    if chunk_size is None:
+        chunk_size = max(1, int(np.ceil(len(grid) / n_jobs)))
+    if chunk_size < 1:
+        raise ValueError("chunk_size must be a positive integer")
+
+    chunks = [
+        grid.iloc[start : start + chunk_size].reset_index(drop=True)
+        for start in range(0, len(grid), chunk_size)
+    ]
+    worker_args = [
+        (
+            y,
+            hyperparams,
+            chunk,
+            null_model,
+            sigma2,
+            zeta_resolution,
+            delta_prior_values,
+            delta_prior_weights,
+            alt_context,
+            mvn_cdf_options,
+        )
+        for chunk in chunks
+    ]
+    executor_kwargs = {"max_workers": n_jobs}
+    if blas_threads is not None:
+        executor_kwargs["initializer"] = _init_worker_threadpool_limits
+        executor_kwargs["initargs"] = (blas_threads,)
+    with ProcessPoolExecutor(**executor_kwargs) as pool:
+        parts = list(pool.map(_evaluate_param_grid_rows_worker, worker_args))
+    return pd.concat(parts, ignore_index=True)
+
+
+def scaled_beta_logpdf(x, shape1, shape2, lower, upper):
+    x = np.asarray(x, dtype=float)
+    scaled = (x - lower) / (upper - lower)
+    return beta.logpdf(scaled, shape1, shape2) - np.log(upper - lower)
+
+
+def _evaluate_param_grid_rows_serial(
+    y,
+    hyperparams,
+    grid,
+    null_model,
+    sigma2,
+    zeta_resolution,
+    delta_prior_values,
+    delta_prior_weights,
+    alt_context,
+    mvn_cdf_options,
+):
+    grid = grid[["zeta", "delta"]].copy()
+    delta_prior_values = np.asarray(delta_prior_values, dtype=float)
+    delta_prior_weights = validated_quadrature_weights(
+        delta_prior_values, delta_prior_weights
+    )
+    log_delta_prior = {
+        float(delta): float(np.log(weight))
+        for delta, weight in zip(delta_prior_values, delta_prior_weights)
+    }
+
+    rows = []
+    for row in grid.itertuples(index=False):
+        log_prior_zeta = float(
+            scaled_beta_logpdf(
+                row.zeta,
+                hyperparams.a4,
+                hyperparams.b4,
+                hyperparams.zmin,
+                hyperparams.zmax,
+            )
+        )
+        alt = compute_alt_loge_point(
+            y,
+            hyperparams,
+            zeta=float(row.zeta),
+            delta=float(row.delta),
+            null_model=null_model,
+            sigma2=sigma2,
+            alt_context=alt_context,
+            mvn_cdf_options=mvn_cdf_options,
+        )
+        loge = float(alt["loge"])
+        if not np.isfinite(loge):
+            log_joint = -np.inf
+        else:
+            log_joint = (
+                loge
+                + log_prior_zeta
+                + log_delta_prior[float(row.delta)]
+                + np.log(zeta_resolution)
+            )
+        rows.append(
+            {
+                "zeta": float(row.zeta),
+                "delta": float(row.delta),
+                "loge": loge,
+                "log_prior_zeta": log_prior_zeta,
+                "log_prior_delta": log_delta_prior[float(row.delta)],
+                "log_joint": float(log_joint),
+            }
+        )
+
+    return pd.DataFrame(rows)
+
+
+def _evaluate_param_grid_rows_worker(args):
+    return _evaluate_param_grid_rows_serial(*args)
+
+
+def _init_worker_threadpool_limits(blas_threads):
+    global _WORKER_THREADPOOL_LIMIT
+    if blas_threads is None:
+        return
+    from threadpoolctl import threadpool_limits
+
+    _WORKER_THREADPOOL_LIMIT = threadpool_limits(limits=blas_threads)
+
+
+def _resolve_parallel_blas_threads(n_jobs, blas_threads):
+    if n_jobs > 1 and blas_threads is None:
+        return 1
+    if n_jobs > 1 and blas_threads != 1:
+        warnings.warn(
+            "Running a parallel MELDz fit with BLAS/LAPACK threads set above 1 "
+            "can oversubscribe CPU cores and slow the fit. Use blas_threads=1 "
+            "unless you have a specific reason to override it.",
+            RuntimeWarning,
+            stacklevel=3,
+        )
+    return blas_threads
+
+
+# Posterior summaries
+
+
 def summarize_param_grid(param_grid):
     required = {"zeta", "delta", "log_joint"}
     missing = required.difference(param_grid.columns)
@@ -1281,159 +1648,6 @@ def hpd_grid_multimodal(zeta, post_probs, cred_mass=0.95, cell_width=None):
     )
 
 
-def scaled_beta_logpdf(x, shape1, shape2, lower, upper):
-    x = np.asarray(x, dtype=float)
-    scaled = (x - lower) / (upper - lower)
-    return beta.logpdf(scaled, shape1, shape2) - np.log(upper - lower)
-
-
-def _evaluate_param_grid_rows_serial(
-    y,
-    hyperparams,
-    grid,
-    null_model,
-    sigma2,
-    zeta_resolution,
-    delta_prior_values,
-    delta_prior_weights,
-    alt_context,
-    mvn_cdf_options,
-):
-    grid = grid[["zeta", "delta"]].copy()
-    delta_prior_values = np.asarray(delta_prior_values, dtype=float)
-    delta_prior_weights = validated_quadrature_weights(
-        delta_prior_values, delta_prior_weights
-    )
-    log_delta_prior = {
-        float(delta): float(np.log(weight))
-        for delta, weight in zip(delta_prior_values, delta_prior_weights)
-    }
-
-    rows = []
-    for row in grid.itertuples(index=False):
-        log_prior_zeta = float(
-            scaled_beta_logpdf(
-                row.zeta,
-                hyperparams.a4,
-                hyperparams.b4,
-                hyperparams.zmin,
-                hyperparams.zmax,
-            )
-        )
-        alt = compute_alt_loge_point(
-            y,
-            hyperparams,
-            zeta=float(row.zeta),
-            delta=float(row.delta),
-            null_model=null_model,
-            sigma2=sigma2,
-            alt_context=alt_context,
-            mvn_cdf_options=mvn_cdf_options,
-        )
-        loge = float(alt["loge"])
-        if not np.isfinite(loge):
-            log_joint = -np.inf
-        else:
-            log_joint = (
-                loge
-                + log_prior_zeta
-                + log_delta_prior[float(row.delta)]
-                + np.log(zeta_resolution)
-            )
-        rows.append(
-            {
-                "zeta": float(row.zeta),
-                "delta": float(row.delta),
-                "loge": loge,
-                "log_prior_zeta": log_prior_zeta,
-                "log_prior_delta": log_delta_prior[float(row.delta)],
-                "log_joint": float(log_joint),
-            }
-        )
-
-    return pd.DataFrame(rows)
-
-
-def _evaluate_param_grid_rows_worker(args):
-    return _evaluate_param_grid_rows_serial(*args)
-
-
-def _init_worker_threadpool_limits(blas_threads):
-    global _WORKER_THREADPOOL_LIMIT
-    if blas_threads is None:
-        return
-    from threadpoolctl import threadpool_limits
-
-    _WORKER_THREADPOOL_LIMIT = threadpool_limits(limits=blas_threads)
-
-
-def evaluate_param_grid_rows(
-    y,
-    hyperparams,
-    grid,
-    null_model,
-    sigma2,
-    zeta_resolution,
-    delta_prior_values,
-    delta_prior_weights=None,
-    n_jobs=1,
-    chunk_size=None,
-    mvn_cdf_options=None,
-    blas_threads=None,
-):
-    grid = grid[["zeta", "delta"]].copy().reset_index(drop=True)
-    if mvn_cdf_options is None:
-        mvn_cdf_options = R_MVN_CDF_OPTIONS
-    alt_context = make_alt_context(y, hyperparams, null_model, sigma2)
-    if n_jobs == 1 or len(grid) == 0:
-        return _evaluate_param_grid_rows_serial(
-            y,
-            hyperparams,
-            grid,
-            null_model,
-            sigma2,
-            zeta_resolution,
-            delta_prior_values,
-            delta_prior_weights,
-            alt_context,
-            mvn_cdf_options,
-        )
-
-    if n_jobs < 1:
-        raise ValueError("n_jobs must be a positive integer")
-    if chunk_size is None:
-        chunk_size = max(1, int(np.ceil(len(grid) / n_jobs)))
-    if chunk_size < 1:
-        raise ValueError("chunk_size must be a positive integer")
-
-    chunks = [
-        grid.iloc[start : start + chunk_size].reset_index(drop=True)
-        for start in range(0, len(grid), chunk_size)
-    ]
-    worker_args = [
-        (
-            y,
-            hyperparams,
-            chunk,
-            null_model,
-            sigma2,
-            zeta_resolution,
-            delta_prior_values,
-            delta_prior_weights,
-            alt_context,
-            mvn_cdf_options,
-        )
-        for chunk in chunks
-    ]
-    executor_kwargs = {"max_workers": n_jobs}
-    if blas_threads is not None:
-        executor_kwargs["initializer"] = _init_worker_threadpool_limits
-        executor_kwargs["initargs"] = (blas_threads,)
-    with ProcessPoolExecutor(**executor_kwargs) as pool:
-        parts = list(pool.map(_evaluate_param_grid_rows_worker, worker_args))
-    return pd.concat(parts, ignore_index=True)
-
-
 def estimate_delta_at_zeta(
     y,
     hyperparams,
@@ -1474,27 +1688,6 @@ def estimate_delta_at_zeta(
         "delta_hat": delta_hat,
         "alt_results": results,
     }
-
-
-def truncated_eta_mean_from_alt_result(alt_result, eta_moment_backend="auto"):
-    Dmean_post = alt_result["Dmean_post"]
-    DSigma_post = alt_result["DSigma_post"]
-    d = alt_result["d"]
-    Dmean_trunc, backend_used = truncated_mvn_mean(
-        Dmean_post,
-        DSigma_post,
-        d,
-        backend=eta_moment_backend,
-    )
-    adjustment = np.linalg.solve(
-        DSigma_post,
-        Dmean_trunc - Dmean_post,
-    )
-    eta_mean = (
-        alt_result["mean_post"]
-        + alt_result["Sigma_post"] @ alt_result["D"].T @ adjustment
-    )
-    return eta_mean, backend_used
 
 
 def estimate_eta_at_zeta(
@@ -1543,416 +1736,28 @@ def estimate_eta_at_zeta(
     }
 
 
-def fit_linedet_grid(
-    y,
-    hyperparams,
-    zeta_grid,
-    delta_grid,
-    sigma2=None,
-    zeta_resolution=0.001,
-    cov_case=1,
-    eta_moment_backend="auto",
-    cred_mass=THREE_SIGMA_CRED_MASS,
-    n_jobs=1,
-    chunk_size=None,
-    mvn_cdf_options=None,
-    blas_threads=None,
-    sigma2_null=None,
-    sigma2_convention="model_specific",
-    sigma2_lower_bound=0.0,
-    delta_prior_weights=None,
-):
-    blas_threads = _resolve_parallel_blas_threads(n_jobs, blas_threads)
-    if sigma2_convention not in {"model_specific", "shared_m1"}:
-        raise ValueError(
-            "sigma2_convention must be 'model_specific' or 'shared_m1'"
-        )
-    if sigma2 is None:
-        sigma2 = estimate_sigma2(
-            y,
-            hyperparams,
-            cov_case=cov_case,
-            sigma2_lower_bound=sigma2_lower_bound,
-        )
-        sigma2_source = "estimated"
-    else:
-        sigma2 = float(sigma2)
-        sigma2_source = "provided"
-    sigma2_alt = float(sigma2)
-    if sigma2_null is not None:
-        sigma2_null = float(sigma2_null)
-        sigma2_null_source = "provided"
-        sigma2_convention_used = "model_specific"
-    elif sigma2_source == "provided" or sigma2_convention == "shared_m1":
-        sigma2_null = sigma2_alt
-        sigma2_null_source = "reused_m1"
-        sigma2_convention_used = "shared_m1"
-    else:
-        sigma2_null = estimate_null_sigma2(
-            y,
-            hyperparams,
-            cov_case=cov_case,
-            sigma2_lower_bound=sigma2_lower_bound,
-        )
-        sigma2_null_source = "estimated"
-        sigma2_convention_used = "model_specific"
-
-    zeta_grid = np.asarray(zeta_grid, dtype=float)
-    delta_grid = np.asarray(delta_grid, dtype=float)
-    delta_prior_weights = validated_quadrature_weights(
-        delta_grid, delta_prior_weights
-    )
-    param_grid = pd.DataFrame(
-        [(zeta, delta) for zeta in zeta_grid for delta in delta_grid],
-        columns=["zeta", "delta"],
-    )
-    alt_model = compute_null_model(
-        y,
-        hyperparams,
-        sigma2=sigma2_alt,
-        cov_case=cov_case,
-    )
-    null_model = (
-        alt_model
-        if sigma2_null == sigma2_alt
-        else compute_null_model(
-            y,
-            hyperparams,
-            sigma2=sigma2_null,
-            cov_case=cov_case,
-        )
-    )
-    evaluated = evaluate_param_grid_rows(
-        y,
-        hyperparams,
-        param_grid,
-        null_model=alt_model,
-        sigma2=sigma2_alt,
-        zeta_resolution=zeta_resolution,
-        delta_prior_values=delta_grid,
-        delta_prior_weights=delta_prior_weights,
-        n_jobs=n_jobs,
-        chunk_size=chunk_size,
-        mvn_cdf_options=mvn_cdf_options,
-        blas_threads=blas_threads,
-    )
-    summary = summarize_param_grid(evaluated)
-    log_evidence_null = null_model["log_evidence_null"]
-    hpd_set = hpd_grid_multimodal(
-        summary["zeta_posterior"]["zeta"].to_numpy(float),
-        summary["zeta_posterior"]["post_weight"].to_numpy(float),
-        cred_mass=cred_mass,
-        cell_width=zeta_resolution,
-    )
-    delta_summary = estimate_delta_at_zeta(
-        y,
-        hyperparams,
-        zeta=summary["zeta_hat"],
-        delta_grid=delta_grid,
-        null_model=alt_model,
-        sigma2=sigma2_alt,
-        delta_prior_weights=delta_prior_weights,
-    )
-    fit_point = compute_alt_loge_point(
-        y,
-        hyperparams,
-        zeta=summary["zeta_hat"],
-        delta=delta_summary["delta_hat"],
-        null_model=alt_model,
-        sigma2=sigma2_alt,
-    )
-    eta_fit, eta_fit_backend = truncated_eta_mean_from_alt_result(
-        fit_point,
-        eta_moment_backend=eta_moment_backend,
-    )
-    background = compute_background_posterior(hyperparams, alt_model)
-    eta_summary = estimate_eta_at_zeta(
-        y,
-        hyperparams,
-        zeta=summary["zeta_hat"],
-        delta_grid=delta_grid,
-        null_model=alt_model,
-        sigma2=sigma2_alt,
-        eta_moment_backend=eta_moment_backend,
-        delta_prior_weights=delta_prior_weights,
-    )
-
-    return {
-        "log_BF": summary["log_evidence_alt"] - log_evidence_null,
-        "log_evidence_alt": summary["log_evidence_alt"],
-        "log_evidence_null": log_evidence_null,
-        "zeta_hat": summary["zeta_hat"],
-        "zeta_post_mean": summary["zeta_post_mean"],
-        "hpd_set": hpd_set,
-        "delta_hat": delta_summary["delta_hat"],
-        "delta_weights": delta_summary["delta_weights"],
-        "delta_grid": delta_grid.copy(),
-        "delta_prior_weights": delta_prior_weights.copy(),
-        "alpha_hat": background["alpha_hat"],
-        "alpha_var": background["alpha_var"],
-        "beta_hat": background["beta_hat"],
-        "beta_var": background["beta_var"],
-        "eta_hat": eta_summary["eta_hat"],
-        "eta_fit": eta_fit,
-        "eta_fit_moment_backend": eta_fit_backend,
-        "eta_means_by_delta": eta_summary["eta_means_by_delta"],
-        "eta_moment_backend": eta_summary["eta_moment_backend"],
-        "eta_ls": fit_point["eta_ls"],
-        "W": fit_point["W"],
-        "zeta_posterior": summary["zeta_posterior"],
-        "param_grid": evaluated,
-        "null_model": null_model,
-        "alt_model": alt_model,
-        "sigma2": sigma2_alt,
-        "sigma2_alt": sigma2_alt,
-        "sigma2_null": float(sigma2_null),
-        "sigma2_convention": sigma2_convention_used,
-        "sigma2_source": sigma2_source,
-        "sigma2_null_source": sigma2_null_source,
-    }
-
-
-def _sample_truncated_mvn_gibbs(
-    rng,
-    mean,
-    cov,
-    D,
-    d,
-    n,
-    *,
-    initial,
-):
-    """Continue a stationary linearly truncated MVN by coordinate Gibbs."""
-    precision = np.linalg.inv(cov)
-    n_dim = mean.size
-    state = np.asarray(initial, dtype=float).copy()
-    if np.any(D @ state < d - 1.0e-10):
-        raise ValueError("initial truncated MVN state is infeasible")
-
-    samples = np.empty((int(n), n_dim), dtype=float)
-    for sweep in range(int(n)):
-        for coordinate in range(n_dim):
-            precision_jj = float(precision[coordinate, coordinate])
-            centered = state - mean
-            conditional_mean = float(
-                mean[coordinate]
-                - (
-                    precision[coordinate] @ centered
-                    - precision_jj * centered[coordinate]
-                )
-                / precision_jj
-            )
-            conditional_sd = np.sqrt(1.0 / precision_jj)
-            coefficient = D[:, coordinate]
-            remainder = D @ state - coefficient * state[coordinate]
-            rhs = d - remainder
-            positive = coefficient > 1.0e-14
-            negative = coefficient < -1.0e-14
-            lower = (
-                float(np.max(rhs[positive] / coefficient[positive]))
-                if np.any(positive)
-                else -np.inf
-            )
-            upper = (
-                float(np.min(rhs[negative] / coefficient[negative]))
-                if np.any(negative)
-                else np.inf
-            )
-            if lower > upper + 1.0e-12:
-                raise RuntimeError("truncated MVN Gibbs bounds are infeasible")
-            lower_standard = (lower - conditional_mean) / conditional_sd
-            upper_standard = (upper - conditional_mean) / conditional_sd
-            state[coordinate] = scipy_truncnorm.rvs(
-                lower_standard,
-                upper_standard,
-                loc=conditional_mean,
-                scale=conditional_sd,
-                random_state=rng,
-            )
-
-        if np.any(D @ state < d - 1.0e-9):
-            raise RuntimeError("truncated MVN Gibbs sampler produced an invalid draw")
-        samples[sweep] = state
-    return samples
-
-
-def _gibbs_effective_sample_size(samples):
-    """Return the minimum coordinate-wise nonoverlapping batch-means ESS."""
-    samples = np.asarray(samples, dtype=float)
-    if samples.ndim != 2 or samples.shape[0] < 4:
-        return np.nan
-
-    n_draws, n_dim = samples.shape
-    batch_size = max(1, int(np.floor(np.sqrt(n_draws))))
-    n_batches = n_draws // batch_size
-    used = n_batches * batch_size
-    batch_means = samples[:used].reshape(n_batches, batch_size, n_dim).mean(axis=1)
-    marginal_variance = np.var(samples, axis=0, ddof=1)
-    long_run_variance = batch_size * np.var(batch_means, axis=0, ddof=1)
-    ess = np.empty(n_dim, dtype=float)
-    for coordinate in range(n_dim):
-        if marginal_variance[coordinate] == 0.0:
-            ess[coordinate] = float(n_draws)
-        elif long_run_variance[coordinate] > 0.0:
-            ess[coordinate] = (
-                n_draws
-                * marginal_variance[coordinate]
-                / long_run_variance[coordinate]
-            )
-        else:
-            ess[coordinate] = np.nan
-    return float(np.nanmin(ess))
-
-
-def _summarize_total_effective_draws(sampling_summaries, requested):
-    """Summarize raw and effective constrained-normal draws."""
-    effective_draws = float(
-        sum(summary["effective_draws"] for summary in sampling_summaries)
-    )
-    raw_draws = int(
-        sum(
-            summary.get(
-                "n_raw",
-                summary.get("n_rejection", 0) + summary.get("n_gibbs", 0),
-            )
-            for summary in sampling_summaries
-        )
-    )
-    requested = int(requested)
-    return {
-        "effective_draws": effective_draws,
-        "raw_draws": raw_draws,
-        "requested_draws": requested,
-        "requirement_met": bool(
-            np.isfinite(effective_draws) and effective_draws >= requested
-        ),
-    }
-
-
-def _require_total_effective_draws(sampling_summaries, requested):
-    """Require rejection counts plus Gibbs ESS to meet the draw request."""
-    summary = _summarize_total_effective_draws(sampling_summaries, requested)
-    if not summary["requirement_met"]:
-        raise RuntimeError(
-            "truncated MVN sampling supplied an estimated effective sample "
-            f"size of {summary['effective_draws']:.1f}, below the requested "
-            f"{summary['requested_draws']}; "
-            "posterior predictive diagnostics are unavailable"
-        )
-    return summary["effective_draws"]
-
-
-def sample_truncated_mvn_linear(
-    rng,
-    mean,
-    cov,
-    D,
-    d,
-    n,
-    batch_size=256,
-    max_draws=TRUNCATED_MVN_REJECTION_MAX_DRAWS,
-    fallback_initial=None,
-    gibbs_burnin=TRUNCATED_MVN_GIBBS_BURNIN,
-    return_sampling_summary=False,
-):
-    mean = np.asarray(mean, dtype=float)
-    cov = np.asarray(cov, dtype=float)
-    D = np.asarray(D, dtype=float)
-    d = np.asarray(d, dtype=float)
-    samples = []
-    draws = 0
-    while len(samples) < n and draws < max_draws:
-        curr_n = min(batch_size, max_draws - draws)
-        proposal = rng.multivariate_normal(mean, cov, size=curr_n)
-        draws += curr_n
-        keep = np.all((D @ proposal.T).T >= d, axis=1)
-        if np.any(keep):
-            samples.extend(proposal[keep])
-    if len(samples) >= n:
-        result = np.asarray(samples[:n])
-        sampling_summary = {
-            "n_rejection": int(n),
-            "n_gibbs": 0,
-            "n_raw": int(n),
-            "n_burnin": 0,
-            "initialization": "rejection",
-            "gibbs_min_ess": 0.0,
-            "effective_draws": float(n),
-        }
-        return (result, sampling_summary) if return_sampling_summary else result
-
-    accepted = np.asarray(samples, dtype=float).reshape(-1, mean.size)
-    remaining = int(n) - len(samples)
-    if not len(accepted):
-        if fallback_initial is None:
-            raise RuntimeError(
-                "truncated MVN rejection sampler could not provide a stationary "
-                "starting draw for Gibbs sampling"
-            )
-        initial = (
-            fallback_initial()
-            if callable(fallback_initial)
-            else fallback_initial
-        )
-        initial = np.asarray(initial, dtype=float)
-        if not np.isfinite(initial).all() or np.any(D @ initial < d):
-            from scipy.optimize import linprog
-            # Find an interior start in posterior-standardized coordinates.
-            L = np.linalg.cholesky(cov)
-            A = D @ L
-            scale = np.linalg.norm(A, axis=1)
-            if np.any(scale <= 0):
-                raise RuntimeError("degenerate initialization constraint")
-            A = A / scale[:, None]
-            b = (d - D @ mean) / scale
-            feasible = linprog(np.zeros(len(mean)), A_ub=-A, b_ub=-(b+1e-7),
-                               bounds=[(None, None)]*len(mean), method="highs")
-            if not feasible.success:
-                raise RuntimeError("unable to initialize constrained posterior sampler")
-            initial = mean + L @ feasible.x
-        initialization = "feasible_fallback"
-        burnin = int(gibbs_burnin)
-        if burnin < 0:
-            raise ValueError("gibbs_burnin must be nonnegative")
-    else:
-        initial = accepted[-1]
-        initialization = "stationary_rejection"
-        burnin = 0
-    fallback_with_burnin = _sample_truncated_mvn_gibbs(
-        rng,
-        mean,
-        cov,
-        D,
+def truncated_eta_mean_from_alt_result(alt_result, eta_moment_backend="auto"):
+    Dmean_post = alt_result["Dmean_post"]
+    DSigma_post = alt_result["DSigma_post"]
+    d = alt_result["d"]
+    Dmean_trunc, backend_used = truncated_mvn_mean(
+        Dmean_post,
+        DSigma_post,
         d,
-        remaining + burnin,
-        initial=initial,
+        backend=eta_moment_backend,
     )
-    fallback = fallback_with_burnin[burnin:]
-    gibbs_min_ess = _gibbs_effective_sample_size(fallback)
-    if not np.isfinite(gibbs_min_ess):
-        gibbs_min_ess = 0.0
-    result = np.vstack([accepted, fallback])
-    sampling_summary = {
-        "n_rejection": int(len(accepted)),
-        "n_gibbs": int(len(fallback)),
-        "n_raw": int(len(result)),
-        "n_burnin": burnin,
-        "initialization": initialization,
-        "gibbs_min_ess": float(gibbs_min_ess),
-        "effective_draws": float(len(accepted) + gibbs_min_ess),
-    }
-    return (result, sampling_summary) if return_sampling_summary else result
+    adjustment = np.linalg.solve(
+        DSigma_post,
+        Dmean_trunc - Dmean_post,
+    )
+    eta_mean = (
+        alt_result["mean_post"]
+        + alt_result["Sigma_post"] @ alt_result["D"].T @ adjustment
+    )
+    return eta_mean, backend_used
 
 
-def _eta_column_names(labels):
-    counts = {}
-    names = []
-    for label in labels:
-        label = str(label)
-        counts[label] = counts.get(label, 0) + 1
-        suffix = "" if counts[label] == 1 else f"#{counts[label]}"
-        names.append(f"eta:{label}{suffix}")
-    return names
+# Posterior sampling and prediction
 
 
 def sample_posterior_parameters(
@@ -2183,22 +1988,247 @@ def posterior_predictive_summary(data, draws, gap_indices=(56, 132)):
     return out
 
 
-def average_line_profiles_over_cells(hyperparams):
-    """Use Gaussian averages over midpoint cells inferred within each region.
+def _eta_column_names(labels):
+    counts = {}
+    names = []
+    for label in labels:
+        label = str(label)
+        counts[label] = counts.get(label, 0) + 1
+        suffix = "" if counts[label] == 1 else f"#{counts[label]}"
+        names.append(f"eta:{label}{suffix}")
+    return names
 
-    This is an observation-model sensitivity option, not a claim about how the
-    extraction software constructs its flux estimates.
-    """
-    labels = hyperparams.background_region_labels
-    if labels is None:
-        raise ValueError("cell averaging requires observed region labels")
-    lower, upper = np.empty_like(hyperparams.lambdas), np.empty_like(hyperparams.lambdas)
-    for region in np.unique(labels):
-        rows = np.flatnonzero(labels == region)
-        wave = hyperparams.lambdas[rows]
-        if len(wave) < 2 or np.any(np.diff(wave) <= 0):
-            raise ValueError("cell averaging requires increasing wavelengths within each region")
-        edges = np.r_[wave[0]-(wave[1]-wave[0])/2, (wave[:-1]+wave[1:])/2,
-                      wave[-1]+(wave[-1]-wave[-2])/2]
-        lower[rows], upper[rows] = edges[:-1], edges[1:]
-    return replace(hyperparams, profile_cell_lower=lower, profile_cell_upper=upper)
+
+# Truncated-normal sampling helpers
+
+
+def sample_truncated_mvn_linear(
+    rng,
+    mean,
+    cov,
+    D,
+    d,
+    n,
+    batch_size=256,
+    max_draws=TRUNCATED_MVN_REJECTION_MAX_DRAWS,
+    fallback_initial=None,
+    gibbs_burnin=TRUNCATED_MVN_GIBBS_BURNIN,
+    return_sampling_summary=False,
+):
+    mean = np.asarray(mean, dtype=float)
+    cov = np.asarray(cov, dtype=float)
+    D = np.asarray(D, dtype=float)
+    d = np.asarray(d, dtype=float)
+    samples = []
+    draws = 0
+    while len(samples) < n and draws < max_draws:
+        curr_n = min(batch_size, max_draws - draws)
+        proposal = rng.multivariate_normal(mean, cov, size=curr_n)
+        draws += curr_n
+        keep = np.all((D @ proposal.T).T >= d, axis=1)
+        if np.any(keep):
+            samples.extend(proposal[keep])
+    if len(samples) >= n:
+        result = np.asarray(samples[:n])
+        sampling_summary = {
+            "n_rejection": int(n),
+            "n_gibbs": 0,
+            "n_raw": int(n),
+            "n_burnin": 0,
+            "initialization": "rejection",
+            "gibbs_min_ess": 0.0,
+            "effective_draws": float(n),
+        }
+        return (result, sampling_summary) if return_sampling_summary else result
+
+    accepted = np.asarray(samples, dtype=float).reshape(-1, mean.size)
+    remaining = int(n) - len(samples)
+    if not len(accepted):
+        if fallback_initial is None:
+            raise RuntimeError(
+                "truncated MVN rejection sampler could not provide a stationary "
+                "starting draw for Gibbs sampling"
+            )
+        initial = (
+            fallback_initial()
+            if callable(fallback_initial)
+            else fallback_initial
+        )
+        initial = np.asarray(initial, dtype=float)
+        if not np.isfinite(initial).all() or np.any(D @ initial < d):
+            from scipy.optimize import linprog
+            # Find an interior start in posterior-standardized coordinates.
+            L = np.linalg.cholesky(cov)
+            A = D @ L
+            scale = np.linalg.norm(A, axis=1)
+            if np.any(scale <= 0):
+                raise RuntimeError("degenerate initialization constraint")
+            A = A / scale[:, None]
+            b = (d - D @ mean) / scale
+            feasible = linprog(np.zeros(len(mean)), A_ub=-A, b_ub=-(b+1e-7),
+                               bounds=[(None, None)]*len(mean), method="highs")
+            if not feasible.success:
+                raise RuntimeError("unable to initialize constrained posterior sampler")
+            initial = mean + L @ feasible.x
+        initialization = "feasible_fallback"
+        burnin = int(gibbs_burnin)
+        if burnin < 0:
+            raise ValueError("gibbs_burnin must be nonnegative")
+    else:
+        initial = accepted[-1]
+        initialization = "stationary_rejection"
+        burnin = 0
+    fallback_with_burnin = _sample_truncated_mvn_gibbs(
+        rng,
+        mean,
+        cov,
+        D,
+        d,
+        remaining + burnin,
+        initial=initial,
+    )
+    fallback = fallback_with_burnin[burnin:]
+    gibbs_min_ess = _gibbs_effective_sample_size(fallback)
+    if not np.isfinite(gibbs_min_ess):
+        gibbs_min_ess = 0.0
+    result = np.vstack([accepted, fallback])
+    sampling_summary = {
+        "n_rejection": int(len(accepted)),
+        "n_gibbs": int(len(fallback)),
+        "n_raw": int(len(result)),
+        "n_burnin": burnin,
+        "initialization": initialization,
+        "gibbs_min_ess": float(gibbs_min_ess),
+        "effective_draws": float(len(accepted) + gibbs_min_ess),
+    }
+    return (result, sampling_summary) if return_sampling_summary else result
+
+
+def _sample_truncated_mvn_gibbs(
+    rng,
+    mean,
+    cov,
+    D,
+    d,
+    n,
+    *,
+    initial,
+):
+    """Continue a stationary linearly truncated MVN by coordinate Gibbs."""
+    precision = np.linalg.inv(cov)
+    n_dim = mean.size
+    state = np.asarray(initial, dtype=float).copy()
+    if np.any(D @ state < d - 1.0e-10):
+        raise ValueError("initial truncated MVN state is infeasible")
+
+    samples = np.empty((int(n), n_dim), dtype=float)
+    for sweep in range(int(n)):
+        for coordinate in range(n_dim):
+            precision_jj = float(precision[coordinate, coordinate])
+            centered = state - mean
+            conditional_mean = float(
+                mean[coordinate]
+                - (
+                    precision[coordinate] @ centered
+                    - precision_jj * centered[coordinate]
+                )
+                / precision_jj
+            )
+            conditional_sd = np.sqrt(1.0 / precision_jj)
+            coefficient = D[:, coordinate]
+            remainder = D @ state - coefficient * state[coordinate]
+            rhs = d - remainder
+            positive = coefficient > 1.0e-14
+            negative = coefficient < -1.0e-14
+            lower = (
+                float(np.max(rhs[positive] / coefficient[positive]))
+                if np.any(positive)
+                else -np.inf
+            )
+            upper = (
+                float(np.min(rhs[negative] / coefficient[negative]))
+                if np.any(negative)
+                else np.inf
+            )
+            if lower > upper + 1.0e-12:
+                raise RuntimeError("truncated MVN Gibbs bounds are infeasible")
+            lower_standard = (lower - conditional_mean) / conditional_sd
+            upper_standard = (upper - conditional_mean) / conditional_sd
+            state[coordinate] = scipy_truncnorm.rvs(
+                lower_standard,
+                upper_standard,
+                loc=conditional_mean,
+                scale=conditional_sd,
+                random_state=rng,
+            )
+
+        if np.any(D @ state < d - 1.0e-9):
+            raise RuntimeError("truncated MVN Gibbs sampler produced an invalid draw")
+        samples[sweep] = state
+    return samples
+
+
+def _gibbs_effective_sample_size(samples):
+    """Return the minimum coordinate-wise nonoverlapping batch-means ESS."""
+    samples = np.asarray(samples, dtype=float)
+    if samples.ndim != 2 or samples.shape[0] < 4:
+        return np.nan
+
+    n_draws, n_dim = samples.shape
+    batch_size = max(1, int(np.floor(np.sqrt(n_draws))))
+    n_batches = n_draws // batch_size
+    used = n_batches * batch_size
+    batch_means = samples[:used].reshape(n_batches, batch_size, n_dim).mean(axis=1)
+    marginal_variance = np.var(samples, axis=0, ddof=1)
+    long_run_variance = batch_size * np.var(batch_means, axis=0, ddof=1)
+    ess = np.empty(n_dim, dtype=float)
+    for coordinate in range(n_dim):
+        if marginal_variance[coordinate] == 0.0:
+            ess[coordinate] = float(n_draws)
+        elif long_run_variance[coordinate] > 0.0:
+            ess[coordinate] = (
+                n_draws
+                * marginal_variance[coordinate]
+                / long_run_variance[coordinate]
+            )
+        else:
+            ess[coordinate] = np.nan
+    return float(np.nanmin(ess))
+
+
+def _summarize_total_effective_draws(sampling_summaries, requested):
+    """Summarize raw and effective constrained-normal draws."""
+    effective_draws = float(
+        sum(summary["effective_draws"] for summary in sampling_summaries)
+    )
+    raw_draws = int(
+        sum(
+            summary.get(
+                "n_raw",
+                summary.get("n_rejection", 0) + summary.get("n_gibbs", 0),
+            )
+            for summary in sampling_summaries
+        )
+    )
+    requested = int(requested)
+    return {
+        "effective_draws": effective_draws,
+        "raw_draws": raw_draws,
+        "requested_draws": requested,
+        "requirement_met": bool(
+            np.isfinite(effective_draws) and effective_draws >= requested
+        ),
+    }
+
+
+def _require_total_effective_draws(sampling_summaries, requested):
+    """Require rejection counts plus Gibbs ESS to meet the draw request."""
+    summary = _summarize_total_effective_draws(sampling_summaries, requested)
+    if not summary["requirement_met"]:
+        raise RuntimeError(
+            "truncated MVN sampling supplied an estimated effective sample "
+            f"size of {summary['effective_draws']:.1f}, below the requested "
+            f"{summary['requested_draws']}; "
+            "posterior predictive diagnostics are unavailable"
+        )
+    return summary["effective_draws"]

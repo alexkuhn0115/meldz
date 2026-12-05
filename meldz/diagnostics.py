@@ -21,55 +21,180 @@ from meldz.model import (
 from meldz.model_comparison import fit_four_models
 
 
-def residual_discrepancies(residuals):
-    """Compute the manuscript discrepancy statistics for residual draws."""
-    residuals = np.asarray(residuals, dtype=float)
-    if residuals.ndim != 2 or residuals.shape[1] == 0:
-        raise ValueError("residuals must be a nonempty draws-by-cells matrix")
-    if not np.isfinite(residuals).all():
-        raise ValueError("residuals must be finite")
+# Fitting and predictive checks
+
+
+def fit_and_check(
+    y,
+    hyperparams,
+    zeta_grid,
+    delta_grid,
+    *,
+    n_ppc_draws=1000,
+    ppc_seed=1,
+    ppc_model="selected",
+    ppc_require_full_eta_ess=True,
+    segment_labels=None,
+    **fit_kwargs,
+):
+    """Fit all four models and check the selected or specified component."""
+    if int(fit_kwargs.get("cov_case", 1)) != 1:
+        raise ValueError("posterior predictive diagnostics support only cov_case=1")
+    fit_result = fit_four_models(
+        y,
+        hyperparams,
+        zeta_grid,
+        delta_grid,
+        **fit_kwargs,
+    )
+    diagnostics = posterior_predictive_check(
+        y,
+        hyperparams,
+        fit_result,
+        model=ppc_model,
+        n_draws=n_ppc_draws,
+        seed=ppc_seed,
+        delta_grid=delta_grid,
+        delta_prior_weights=fit_kwargs.get("delta_prior_weights"),
+        segment_labels=segment_labels,
+        cov_case=fit_kwargs.get("cov_case", 1),
+        require_full_eta_ess=ppc_require_full_eta_ess,
+    )
+    return {"fit": fit_result, "diagnostics": diagnostics}
+
+
+def sample_four_model_predictive(y, hyperparams, fit_result, *, component="modal",
+                                 delta_grid=None, delta_prior_weights=None,
+                                 n_draws=5000, seed=1, minimum_effective_draws=1000,
+                                 mvn_cdf_options=None):
+    """Sample a specified component of a completed four-model fit.
+
+    The modal component is selected by posterior model probability, independently
+    of the reporting cutoff. The returned mean and replicated observations are
+    on the original flux scale, including when sampling the negative feature.
+    """
+    from dataclasses import replace
+    from scipy.stats import truncnorm
+    from scipy.special import logsumexp
+    from meldz import model as engine
+    from meldz.model_comparison import make_nuisance_hyperparams
+    y = np.asarray(y, float)
+    component = fit_result["selected_model"] if component == "modal" else component
+    if component not in {"MB", "MF", "MD", "MZ"}:
+        raise ValueError("component must be modal, MB, MF, MD or MZ")
+    if fit_result.get("cov_case", 1) != 1:
+        raise ValueError("four-model predictive sampling currently supports cov_case=1 only")
+    reflected = component == "MD"
+    hp = replace(hyperparams, a0=-hyperparams.a0, a1=-hyperparams.a1) if reflected else hyperparams
+    response = -y if reflected else y
+    result = dict(fit_result)
+    # The explicit shared variance takes precedence over lower-level aliases.
+    result["sigma2_null"] = result["sigma2_alt"] = result["sigma2"]
+    sampled = sample_model_posterior_predictive(
+        response, hp, result, model="M1" if component == "MZ" else "M0",
+        delta_grid=delta_grid, delta_prior_weights=delta_prior_weights,
+        n_draws=n_draws, seed=seed, require_full_eta_ess=False)
+    if component in {"MF", "MD"}:
+        feature = fit_result["dip_feature" if reflected else "positive_feature"]
+        grid = feature["parameter_grid"]
+        weights = np.exp(grid.log_joint.to_numpy() - logsumexp(grid.log_joint.to_numpy()))
+        rng = np.random.default_rng(seed + 1)
+        chosen = rng.choice(len(grid), size=n_draws, p=weights)
+        null = compute_null_model(response, hp, sigma2=result["sigma2"], cov_case=1)
+        context = make_alt_context(response, hp, null, result["sigma2"])
+        for index in np.unique(chosen):
+            rows = np.flatnonzero(chosen == index)
+            point = grid.iloc[index]
+            free_hp = make_nuisance_hyperparams(hp, location=float(point.mu),
+                amplitude_location=fit_result.get("nuisance_amplitude_location", .1),
+                amplitude_scale=fit_result.get("nuisance_amplitude_scale", .05))
+            alt = compute_alt_loge_point(response, free_hp, zeta=0., delta=float(point.delta),
+                null_model=null, sigma2=result["sigma2"], alt_context=context,
+                mvn_cdf_options=mvn_cdf_options)
+            mean = float(np.asarray(alt["mean_post"]).item())
+            sd = float(np.sqrt(np.asarray(alt["Sigma_post"]).item()))
+            amplitude = truncnorm.rvs(-mean/sd, np.inf, loc=mean, scale=sd,
+                                      size=len(rows), random_state=rng)
+            sampled["m"][rows] += amplitude[:, None] * alt["W"][:, 0]
+        sampled["y_tilde"] = sampled["m"] + rng.normal(scale=sampled["predictive_sd"], size=sampled["m"].shape)
+    effective = float(sampled.get("eta_effective_draws", n_draws))
+    if effective < minimum_effective_draws:
+        raise RuntimeError(f"posterior sampling effective draws {effective:.1f} below requested {minimum_effective_draws}")
+    if reflected:
+        for key in ("m", "y_tilde", "alpha", "beta"):
+            if sampled.get(key) is not None:
+                sampled[key] = -sampled[key]
+    sampled["component"] = component
+    sampled["eta_effective_draws"] = effective
+    return sampled
+
+
+def posterior_predictive_check(
+    y,
+    hyperparams,
+    fit_result,
+    *,
+    model="selected",
+    n_draws=1000,
+    seed=1,
+    delta_grid=None,
+    delta_prior_weights=None,
+    segment_labels=None,
+    local_threshold=0.05,
+    required_run_length=5,
+    cov_case=1,
+    require_full_eta_ess=True,
+):
+    """Run global and wavelength-local posterior predictive checks."""
+    if model not in {"selected", "MB", "MF", "MD", "MZ"}:
+        raise ValueError("model must be 'selected', 'MB', 'MF', 'MD', or 'MZ'")
+    if int(cov_case) != 1:
+        raise ValueError("posterior predictive diagnostics support only cov_case=1")
+    selected_model = fit_result["selected_model"] if model == "selected" else model
+    sampled = sample_four_model_predictive(
+        y,
+        hyperparams,
+        fit_result,
+        component=selected_model,
+        n_draws=n_draws,
+        seed=seed,
+        delta_grid=delta_grid,
+        delta_prior_weights=delta_prior_weights,
+        minimum_effective_draws=n_draws if require_full_eta_ess else 0,
+    )
+    diagnostic = summarize_posterior_predictive(
+        y,
+        sampled["m"],
+        sampled["y_tilde"],
+        sampled["predictive_sd"],
+        wavelengths=hyperparams.lambdas,
+        segment_labels=segment_labels,
+        local_threshold=local_threshold,
+        required_run_length=required_run_length,
+    )
+    summary = dict(diagnostic["summary"])
+    summary.update(
+        {
+            "selected_model": selected_model,
+            "seed": int(seed),
+            "n_draws": int(n_draws),
+            "eta_effective_draws": float(
+                sampled.get("eta_effective_draws", n_draws)
+            ),
+            "eta_raw_draws": int(sampled.get("eta_raw_draws", n_draws)),
+            "eta_ess_requirement_met": bool(
+                sampled.get("eta_ess_requirement_met", True)
+            ),
+        }
+    )
     return {
-        "mse": np.mean(residuals**2, axis=1),
-        "max": np.max(np.abs(residuals), axis=1),
-        "mad": np.median(np.abs(residuals), axis=1),
+        "summary": summary,
+        "wavelength": diagnostic["wavelength"],
+        "draws": sampled,
     }
 
 
-def _longest_true_run(values):
-    longest = 0
-    current = 0
-    for value in np.asarray(values, dtype=bool):
-        current = current + 1 if value else 0
-        longest = max(longest, current)
-    return int(longest)
-
-
-def _contiguous_block_ids(wavelengths, segment_labels, gap_factor=5.0):
-    """Identify contiguous wavelength blocks without joining repeated labels."""
-    wavelengths = np.asarray(wavelengths, dtype=float)
-    segment_labels = np.asarray(segment_labels)
-    n_cells = wavelengths.size
-    block_ids = np.zeros(n_cells, dtype=int)
-    if n_cells < 2:
-        return block_ids
-
-    spacing = np.diff(wavelengths)
-    positive_spacing = spacing[np.isfinite(spacing) & (spacing > 0.0)]
-    typical_spacing = (
-        float(np.median(positive_spacing)) if positive_spacing.size else np.inf
-    )
-    block = 0
-    for index in range(1, n_cells):
-        label_changed = segment_labels[index] != segment_labels[index - 1]
-        wavelength_gap = (
-            not np.isfinite(spacing[index - 1])
-            or spacing[index - 1] <= 0.0
-            or spacing[index - 1] > float(gap_factor) * typical_spacing
-        )
-        if label_changed or wavelength_gap:
-            block += 1
-        block_ids[index] = block
-    return block_ids
+# Predictive summaries
 
 
 def summarize_posterior_predictive(
@@ -170,6 +295,23 @@ def summarize_posterior_predictive(
         },
         "wavelength": wavelength,
     }
+
+
+def residual_discrepancies(residuals):
+    """Compute the manuscript discrepancy statistics for residual draws."""
+    residuals = np.asarray(residuals, dtype=float)
+    if residuals.ndim != 2 or residuals.shape[1] == 0:
+        raise ValueError("residuals must be a nonempty draws-by-cells matrix")
+    if not np.isfinite(residuals).all():
+        raise ValueError("residuals must be finite")
+    return {
+        "mse": np.mean(residuals**2, axis=1),
+        "max": np.max(np.abs(residuals), axis=1),
+        "mad": np.median(np.abs(residuals), axis=1),
+    }
+
+
+# Conditional sampling helper
 
 
 def sample_model_posterior_predictive(
@@ -358,171 +500,41 @@ def sample_model_posterior_predictive(
     }
 
 
-def posterior_predictive_check(
-    y,
-    hyperparams,
-    fit_result,
-    *,
-    model="selected",
-    n_draws=1000,
-    seed=1,
-    delta_grid=None,
-    delta_prior_weights=None,
-    segment_labels=None,
-    local_threshold=0.05,
-    required_run_length=5,
-    cov_case=1,
-    require_full_eta_ess=True,
-):
-    """Run global and wavelength-local posterior predictive checks."""
-    if model not in {"selected", "MB", "MF", "MD", "MZ"}:
-        raise ValueError("model must be 'selected', 'MB', 'MF', 'MD', or 'MZ'")
-    if int(cov_case) != 1:
-        raise ValueError("posterior predictive diagnostics support only cov_case=1")
-    selected_model = fit_result["selected_model"] if model == "selected" else model
-    sampled = sample_four_model_predictive(
-        y,
-        hyperparams,
-        fit_result,
-        component=selected_model,
-        n_draws=n_draws,
-        seed=seed,
-        delta_grid=delta_grid,
-        delta_prior_weights=delta_prior_weights,
-        minimum_effective_draws=n_draws if require_full_eta_ess else 0,
-    )
-    diagnostic = summarize_posterior_predictive(
-        y,
-        sampled["m"],
-        sampled["y_tilde"],
-        sampled["predictive_sd"],
-        wavelengths=hyperparams.lambdas,
-        segment_labels=segment_labels,
-        local_threshold=local_threshold,
-        required_run_length=required_run_length,
-    )
-    summary = dict(diagnostic["summary"])
-    summary.update(
-        {
-            "selected_model": selected_model,
-            "seed": int(seed),
-            "n_draws": int(n_draws),
-            "eta_effective_draws": float(
-                sampled.get("eta_effective_draws", n_draws)
-            ),
-            "eta_raw_draws": int(sampled.get("eta_raw_draws", n_draws)),
-            "eta_ess_requirement_met": bool(
-                sampled.get("eta_ess_requirement_met", True)
-            ),
-        }
-    )
-    return {
-        "summary": summary,
-        "wavelength": diagnostic["wavelength"],
-        "draws": sampled,
-    }
+# Wavelength and run-length helpers
 
 
-def fit_and_check(
-    y,
-    hyperparams,
-    zeta_grid,
-    delta_grid,
-    *,
-    n_ppc_draws=1000,
-    ppc_seed=1,
-    ppc_model="selected",
-    ppc_require_full_eta_ess=True,
-    segment_labels=None,
-    **fit_kwargs,
-):
-    """Fit all four models and check the selected or specified component."""
-    if int(fit_kwargs.get("cov_case", 1)) != 1:
-        raise ValueError("posterior predictive diagnostics support only cov_case=1")
-    fit_result = fit_four_models(
-        y,
-        hyperparams,
-        zeta_grid,
-        delta_grid,
-        **fit_kwargs,
+def _longest_true_run(values):
+    longest = 0
+    current = 0
+    for value in np.asarray(values, dtype=bool):
+        current = current + 1 if value else 0
+        longest = max(longest, current)
+    return int(longest)
+
+
+def _contiguous_block_ids(wavelengths, segment_labels, gap_factor=5.0):
+    """Identify contiguous wavelength blocks without joining repeated labels."""
+    wavelengths = np.asarray(wavelengths, dtype=float)
+    segment_labels = np.asarray(segment_labels)
+    n_cells = wavelengths.size
+    block_ids = np.zeros(n_cells, dtype=int)
+    if n_cells < 2:
+        return block_ids
+
+    spacing = np.diff(wavelengths)
+    positive_spacing = spacing[np.isfinite(spacing) & (spacing > 0.0)]
+    typical_spacing = (
+        float(np.median(positive_spacing)) if positive_spacing.size else np.inf
     )
-    diagnostics = posterior_predictive_check(
-        y,
-        hyperparams,
-        fit_result,
-        model=ppc_model,
-        n_draws=n_ppc_draws,
-        seed=ppc_seed,
-        delta_grid=delta_grid,
-        delta_prior_weights=fit_kwargs.get("delta_prior_weights"),
-        segment_labels=segment_labels,
-        cov_case=fit_kwargs.get("cov_case", 1),
-        require_full_eta_ess=ppc_require_full_eta_ess,
-    )
-    return {"fit": fit_result, "diagnostics": diagnostics}
-
-
-def sample_four_model_predictive(y, hyperparams, fit_result, *, component="modal",
-                                 delta_grid=None, delta_prior_weights=None,
-                                 n_draws=5000, seed=1, minimum_effective_draws=1000,
-                                 mvn_cdf_options=None):
-    """Sample a specified component of a completed four-model fit.
-
-    The modal component is selected by posterior model probability, independently
-    of the reporting cutoff. The returned mean and replicated observations are
-    on the original flux scale, including when sampling the negative feature.
-    """
-    from dataclasses import replace
-    from scipy.stats import truncnorm
-    from scipy.special import logsumexp
-    from meldz import model as engine
-    from meldz.model_comparison import make_nuisance_hyperparams
-    y = np.asarray(y, float)
-    component = fit_result["selected_model"] if component == "modal" else component
-    if component not in {"MB", "MF", "MD", "MZ"}:
-        raise ValueError("component must be modal, MB, MF, MD or MZ")
-    if fit_result.get("cov_case", 1) != 1:
-        raise ValueError("four-model predictive sampling currently supports cov_case=1 only")
-    reflected = component == "MD"
-    hp = replace(hyperparams, a0=-hyperparams.a0, a1=-hyperparams.a1) if reflected else hyperparams
-    response = -y if reflected else y
-    result = dict(fit_result)
-    # The explicit shared variance takes precedence over lower-level aliases.
-    result["sigma2_null"] = result["sigma2_alt"] = result["sigma2"]
-    sampled = sample_model_posterior_predictive(
-        response, hp, result, model="M1" if component == "MZ" else "M0",
-        delta_grid=delta_grid, delta_prior_weights=delta_prior_weights,
-        n_draws=n_draws, seed=seed, require_full_eta_ess=False)
-    if component in {"MF", "MD"}:
-        feature = fit_result["dip_feature" if reflected else "positive_feature"]
-        grid = feature["parameter_grid"]
-        weights = np.exp(grid.log_joint.to_numpy() - logsumexp(grid.log_joint.to_numpy()))
-        rng = np.random.default_rng(seed + 1)
-        chosen = rng.choice(len(grid), size=n_draws, p=weights)
-        null = compute_null_model(response, hp, sigma2=result["sigma2"], cov_case=1)
-        context = make_alt_context(response, hp, null, result["sigma2"])
-        for index in np.unique(chosen):
-            rows = np.flatnonzero(chosen == index)
-            point = grid.iloc[index]
-            free_hp = make_nuisance_hyperparams(hp, location=float(point.mu),
-                amplitude_location=fit_result.get("nuisance_amplitude_location", .1),
-                amplitude_scale=fit_result.get("nuisance_amplitude_scale", .05))
-            alt = compute_alt_loge_point(response, free_hp, zeta=0., delta=float(point.delta),
-                null_model=null, sigma2=result["sigma2"], alt_context=context,
-                mvn_cdf_options=mvn_cdf_options)
-            mean = float(np.asarray(alt["mean_post"]).item())
-            sd = float(np.sqrt(np.asarray(alt["Sigma_post"]).item()))
-            amplitude = truncnorm.rvs(-mean/sd, np.inf, loc=mean, scale=sd,
-                                      size=len(rows), random_state=rng)
-            sampled["m"][rows] += amplitude[:, None] * alt["W"][:, 0]
-        sampled["y_tilde"] = sampled["m"] + rng.normal(scale=sampled["predictive_sd"], size=sampled["m"].shape)
-    effective = float(sampled.get("eta_effective_draws", n_draws))
-    if effective < minimum_effective_draws:
-        raise RuntimeError(f"posterior sampling effective draws {effective:.1f} below requested {minimum_effective_draws}")
-    if reflected:
-        for key in ("m", "y_tilde", "alpha", "beta"):
-            if sampled.get(key) is not None:
-                sampled[key] = -sampled[key]
-    sampled["component"] = component
-    sampled["eta_effective_draws"] = effective
-    return sampled
+    block = 0
+    for index in range(1, n_cells):
+        label_changed = segment_labels[index] != segment_labels[index - 1]
+        wavelength_gap = (
+            not np.isfinite(spacing[index - 1])
+            or spacing[index - 1] <= 0.0
+            or spacing[index - 1] > float(gap_factor) * typical_spacing
+        )
+        if label_changed or wavelength_gap:
+            block += 1
+        block_ids[index] = block
+    return block_ids
