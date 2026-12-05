@@ -1,3 +1,5 @@
+from fixture_helpers import build_legacy_jwst_setup
+
 from dataclasses import replace
 import unittest
 
@@ -17,7 +19,7 @@ class LineConstraintTests(unittest.TestCase):
                 "err": [0.2, 0.2, 0.2],
             }
         )
-        self.hyperparams = meldz.build_legacy_jwst_setup(data).hyperparams
+        self.hyperparams = build_legacy_jwst_setup(data).hyperparams
 
     def _subset(self, indices):
         hp = self.hyperparams

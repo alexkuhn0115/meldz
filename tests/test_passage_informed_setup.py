@@ -1,3 +1,5 @@
+from fixture_helpers import build_legacy_jwst_setup
+
 import unittest
 from pathlib import Path
 
@@ -83,7 +85,7 @@ class PassageInformedSetupTests(unittest.TestCase):
         self.assertAlmostEqual(hp.b2_vec[hbeta], 0.025)
 
     def test_legacy_setup_reproduces_pre_revision_specification(self):
-        setup = meldz.build_legacy_jwst_setup(self.data)
+        setup = build_legacy_jwst_setup(self.data)
         hp = setup.hyperparams
         np.testing.assert_allclose(setup.delta_grid, [1.0, 1.5, 2.0, 2.5, 3.0])
         np.testing.assert_allclose(setup.delta_prior_weights, np.full(5, 0.2))

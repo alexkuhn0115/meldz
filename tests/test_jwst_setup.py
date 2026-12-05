@@ -1,4 +1,4 @@
-from fixture_helpers import load_hyperparams_from_fixture
+from fixture_helpers import build_legacy_jwst_setup, load_hyperparams_from_fixture
 
 import unittest
 from pathlib import Path
@@ -123,7 +123,7 @@ class JWSTSetupTests(unittest.TestCase):
             data,
             observed_intervals=[(1.0, 1.1)],
         )
-        legacy = meldz.build_legacy_jwst_setup(data)
+        legacy = build_legacy_jwst_setup(data)
 
         self.assertEqual(revision.hyperparams.a4, 3.0)
         self.assertEqual(revision.hyperparams.b4, 3.0)
@@ -173,7 +173,7 @@ class JWSTSetupTests(unittest.TestCase):
         ]:
             with self.subTest(object_id=object_id):
                 data = raw.loc[raw["object_id"] == object_id].reset_index(drop=True)
-                setup = meldz.build_legacy_jwst_setup(data)
+                setup = build_legacy_jwst_setup(data)
                 expected, expected_basis = load_hyperparams_from_fixture(
                     ROOT / "tests" / "fixtures" / spec_name
                 )

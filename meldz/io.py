@@ -9,8 +9,12 @@ import pandas as pd
 from astropy.io import fits
 
 
+# Input conventions
+
+
 JWST_DAT_PATTERN = re.compile(r"^Par028_(\d{5})\.specG115pG150pG200_1D\.dat$")
 GRIZLI_SPEC1D_PATTERN = re.compile(r"^Par\d+_(\d{5})\.spec1D\.fits$")
+
 PASSAGE_PAR028_FILTER_INTERVALS_UM = {
     "F115W": (1.013, 1.283),
     "F150W": (1.330, 1.671),
@@ -18,46 +22,7 @@ PASSAGE_PAR028_FILTER_INTERVALS_UM = {
 }
 
 
-def object_id_from_jwst_dat(path):
-    """Extract the five-digit object ID from a manuscript JWST .dat filename."""
-    match = JWST_DAT_PATTERN.match(Path(path).name)
-    if match is None:
-        raise ValueError(f"could not parse object ID from filename: {Path(path).name}")
-    return match.group(1)
-
-
-def read_jwst_dat(path, object_id=None):
-    """Read and scale one manuscript-format JWST .dat spectrum.
-
-    The raw files are expected to contain comma-separated ``wave``, ``flux``,
-    and ``error`` columns. Scaling follows the public R preprocessing script:
-    Angstrom wavelengths are converted to microns, and flux/error are multiplied
-    by ``1e20``.
-    """
-    path = Path(path)
-    raw = pd.read_csv(path)
-    required = {"wave", "flux", "error"}
-    missing = required.difference(raw.columns)
-    if missing:
-        raise ValueError(f"{path} is missing required columns: {sorted(missing)}")
-    if object_id is None:
-        object_id = object_id_from_jwst_dat(path)
-    object_id = f"{int(object_id):05d}" if str(object_id).isdigit() else str(object_id)
-    return pd.DataFrame(
-        {
-            "object_id": object_id,
-            "wavelength": raw["wave"].to_numpy(float) / 10000.0,
-            "flux": raw["flux"].to_numpy(float) * 1.0e20,
-            "err": raw["error"].to_numpy(float) * 1.0e20,
-        }
-    )
-
-
-def _object_id_from_grizli_spec1d(path):
-    match = GRIZLI_SPEC1D_PATTERN.match(Path(path).name)
-    if match is None:
-        raise ValueError(f"could not parse object ID from filename: {Path(path).name}")
-    return match.group(1)
+# Grizli FITS input
 
 
 def read_grizli_spec1d(
@@ -137,6 +102,30 @@ def read_grizli_spec1d(
     return pd.concat(frames, ignore_index=True)
 
 
+def prepare_grizli_spec1d_batch(
+    data_dir,
+    *,
+    observed_intervals=PASSAGE_PAR028_FILTER_INTERVALS_UM,
+    subtract_contam=True,
+):
+    """Prepare all Par028 ``spec1D.fits`` spectra in a directory."""
+    data_dir = Path(data_dir)
+    files = sorted(data_dir.glob("Par028_*.spec1D.fits"))
+    if not files:
+        raise FileNotFoundError(f"no Grizli spec1D FITS files found in {data_dir}")
+    return pd.concat(
+        [
+            read_grizli_spec1d(
+                path,
+                observed_intervals=observed_intervals,
+                subtract_contam=subtract_contam,
+            )
+            for path in files
+        ],
+        ignore_index=True,
+    )
+
+
 def observed_intervals_from_filters(
     data,
     filter_intervals=PASSAGE_PAR028_FILTER_INTERVALS_UM,
@@ -203,38 +192,56 @@ def observed_intervals_from_filters(
     return segments
 
 
-def prepare_grizli_spec1d_batch(
-    data_dir,
-    *,
-    observed_intervals=PASSAGE_PAR028_FILTER_INTERVALS_UM,
-    subtract_contam=True,
-):
-    """Prepare all Par028 ``spec1D.fits`` spectra in a directory."""
-    data_dir = Path(data_dir)
-    files = sorted(data_dir.glob("Par028_*.spec1D.fits"))
-    if not files:
-        raise FileNotFoundError(f"no Grizli spec1D FITS files found in {data_dir}")
-    return pd.concat(
-        [
-            read_grizli_spec1d(
-                path,
-                observed_intervals=observed_intervals,
-                subtract_contam=subtract_contam,
-            )
-            for path in files
-        ],
-        ignore_index=True,
+def load_prepared_spectrum(path, object_id):
+    """Load one object from a prepared long-form spectrum CSV."""
+    object_id = f"{int(object_id):05d}" if str(object_id).isdigit() else str(object_id)
+    spectra = pd.read_csv(path, dtype={"object_id": str}, float_precision="round_trip")
+    spectra["object_id"] = spectra["object_id"].map(
+        lambda value: f"{int(value):05d}" if str(value).isdigit() else str(value)
     )
+    out = spectra.loc[spectra["object_id"] == object_id].copy()
+    if out.empty:
+        raise KeyError(f"object_id {object_id} was not found in {path}")
+    return out.reset_index(drop=True)
 
 
-def read_redshift_table(path):
-    """Read optional redshift metadata and normalize object IDs to five digits."""
-    redshifts = pd.read_csv(path)
-    if "full_objid" not in redshifts.columns:
-        raise ValueError("redshift table must contain a 'full_objid' column")
-    redshifts = redshifts.copy()
-    redshifts["object_id"] = redshifts["full_objid"].astype(int).map(lambda x: f"{x:05d}")
-    return redshifts
+# Filename helper
+
+
+def _object_id_from_grizli_spec1d(path):
+    match = GRIZLI_SPEC1D_PATTERN.match(Path(path).name)
+    if match is None:
+        raise ValueError(f"could not parse object ID from filename: {Path(path).name}")
+    return match.group(1)
+
+
+# Older text-format input
+
+
+def read_jwst_dat(path, object_id=None):
+    """Read and scale one manuscript-format JWST .dat spectrum.
+
+    The raw files are expected to contain comma-separated ``wave``, ``flux``,
+    and ``error`` columns. Wavelengths are converted from angstroms to micrometers, and fluxes and
+    errors are multiplied by ``1e20``.
+    """
+    path = Path(path)
+    raw = pd.read_csv(path)
+    required = {"wave", "flux", "error"}
+    missing = required.difference(raw.columns)
+    if missing:
+        raise ValueError(f"{path} is missing required columns: {sorted(missing)}")
+    if object_id is None:
+        object_id = object_id_from_jwst_dat(path)
+    object_id = f"{int(object_id):05d}" if str(object_id).isdigit() else str(object_id)
+    return pd.DataFrame(
+        {
+            "object_id": object_id,
+            "wavelength": raw["wave"].to_numpy(float) / 10000.0,
+            "flux": raw["flux"].to_numpy(float) * 1.0e20,
+            "err": raw["error"].to_numpy(float) * 1.0e20,
+        }
+    )
 
 
 def prepare_jwst_dat_batch(data_dir, redshifts=None):
@@ -258,14 +265,19 @@ def prepare_jwst_dat_batch(data_dir, redshifts=None):
     return spectra
 
 
-def load_prepared_spectrum(path, object_id):
-    """Load one object from a prepared long-form spectrum CSV."""
-    object_id = f"{int(object_id):05d}" if str(object_id).isdigit() else str(object_id)
-    spectra = pd.read_csv(path, dtype={"object_id": str}, float_precision="round_trip")
-    spectra["object_id"] = spectra["object_id"].map(
-        lambda value: f"{int(value):05d}" if str(value).isdigit() else str(value)
-    )
-    out = spectra.loc[spectra["object_id"] == object_id].copy()
-    if out.empty:
-        raise KeyError(f"object_id {object_id} was not found in {path}")
-    return out.reset_index(drop=True)
+def read_redshift_table(path):
+    """Read optional redshift metadata and normalize object IDs to five digits."""
+    redshifts = pd.read_csv(path)
+    if "full_objid" not in redshifts.columns:
+        raise ValueError("redshift table must contain a 'full_objid' column")
+    redshifts = redshifts.copy()
+    redshifts["object_id"] = redshifts["full_objid"].astype(int).map(lambda x: f"{x:05d}")
+    return redshifts
+
+
+def object_id_from_jwst_dat(path):
+    """Extract the five-digit object ID from a manuscript JWST .dat filename."""
+    match = JWST_DAT_PATTERN.match(Path(path).name)
+    if match is None:
+        raise ValueError(f"could not parse object ID from filename: {Path(path).name}")
+    return match.group(1)

@@ -18,10 +18,6 @@ STRICT_MVN_CDF_OPTIONS = {"maxpts": 1000000, "abseps": 1.0e-10, "releps": 1.0e-1
 THREE_SIGMA_CRED_MASS = 0.9973002039367398
 AUTO_ETA_MOMENT_BACKENDS = ("truncnorm-package", "analytic-gradient")
 _WORKER_THREADPOOL_LIMIT = None
-SUBMITTED_MINIMUM_RATIO_CONSTRAINTS = (
-    (("Hgamma", 0.4341684), ("Hbeta", 0.4862683), 2.173913),
-    (("Hbeta", 0.4862683), ("Halpha", 0.6564610), 2.86),
-)
 SIGMA2_ZETA_START_SPACING = 0.25
 SIGMA2_DELTA_START = 2.0
 SIGMA2_PRIMARY_OPTIMIZER = "L-BFGS-B"
@@ -1967,25 +1963,6 @@ def sample_posterior_predictive(
         "eta_raw_draws": sampling_quality["raw_draws"],
         "eta_ess_requirement_met": sampling_quality["requirement_met"],
     }
-
-
-def posterior_predictive_summary(data, draws, gap_indices=(56, 132)):
-    y_tilde = np.asarray(draws["y_tilde"], dtype=float)
-    out = pd.DataFrame(
-        {
-            "wavelength": data["wavelength"].to_numpy(float),
-            "flux": data["flux"].to_numpy(float),
-            "median": np.median(y_tilde, axis=0),
-            "mean": np.mean(y_tilde, axis=0),
-            "lower": np.quantile(y_tilde, 0.025, axis=0),
-            "upper": np.quantile(y_tilde, 0.975, axis=0),
-        }
-    )
-    out["segment"] = 1
-    for segment, gap_idx in enumerate(gap_indices, start=2):
-        if gap_idx < len(out):
-            out.loc[gap_idx:, "segment"] = segment
-    return out
 
 
 def _eta_column_names(labels):

@@ -1,176 +1,107 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from dataclasses import replace
 
 import numpy as np
 import pandas as pd
 
-from meldz.model import Hyperparams, SUBMITTED_MINIMUM_RATIO_CONSTRAINTS
+from meldz.model import Hyperparams
 from meldz.quadrature import (
     uniform_midpoint_rule,
     validated_quadrature_weights,
 )
 
 
-JWST_LINE_TABLE = pd.DataFrame(
-    {
-        "lab_wavelength": [
-            0.3727092,
-            0.3729875,
-            0.4341684,
-            0.4862683,
-            0.4960295,
-            0.500824,
-            0.656461,
-            0.658528,
-            0.671829,
-            0.673267,
-            0.90711,
-            0.95332,
-            1.28216,
-        ],
-        "line_name": [
-            "OII",
-            "OII",
-            "Hgamma",
-            "Hbeta",
-            "OIII",
-            "OIII",
-            "Halpha",
-            "NII",
-            "SII",
-            "SII",
-            "[SIII]",
-            "[SIII]",
-            "PaBeta",
-        ],
-        "eta_fac": [
-            0.0,
-            1.0,
-            0.0,
-            0.0,
-            0.0,
-            2.98,
-            0.0,
-            0.0,
-            0.0,
-            1.355,
-            0.0,
-            2.5,
-            0.0,
-        ],
-        "eta_parent_ind": [
-            0,
-            1,
-            0,
-            0,
-            0,
-            5,
-            0,
-            0,
-            0,
-            9,
-            0,
-            11,
-            0,
-        ],
-    }
-)
+# Current setup defaults
 
-JWST_LINE_PRIORS = pd.DataFrame(
-    {
-        "a2": [
-            0.02,
-            0.02,
-            0.0091743119266055,
-            0.02,
-            0.2,
-            0.596,
-            0.2,
-            0.02,
-            0.02,
-            0.0271,
-            0.02,
-            0.05,
-            0.02,
-        ],
-        "b2": [
-            0.01,
-            0.01,
-            0.01,
-            0.01,
-            1.0,
-            1.0,
-            1.0,
-            0.01,
-            0.01,
-            0.01,
-            0.01,
-            0.01,
-            0.01,
-        ],
-    }
-)
 
 PASSAGE_WEAK_LOCATION = 0.05
 PASSAGE_WEAK_SCALE = 0.025
 PASSAGE_STRONG_LOCATION = 0.10
 PASSAGE_STRONG_SCALE = 0.05
-PASSAGE_PRIOR_CONFIGURATIONS = {
-    "passage_calibrated_primary": {
-        "weak_location": 0.05,
-        "weak_scale": 0.025,
-        "strong_location": 0.10,
-        "strong_scale": 0.05,
-    },
-    "higher_scale_sensitivity": {
-        "weak_location": 0.08,
-        "weak_scale": 0.04,
-        "strong_location": 0.20,
-        "strong_scale": 0.10,
-    },
-}
-PASSAGE_OII_REFERENCE_RATIO = 1.5
-PASSAGE_SII_REFERENCE_RATIO = 1.0 / 1.4
-PASSAGE_OIII_EXACT_RATIO = 3.0
-PASSAGE_SIII_EXACT_RATIO = 2.48
-PASSAGE_HALPHA_NII_RELATIVE_INTENSITIES = (1.0, 1.0 / 30.0, 1.0 / 10.0)
-PASSAGE_RATIO_CONSTRAINTS = (
-    (("OII", 0.3729875), ("OII", 0.3727092), 0.38, 1.50),
-    (("SII", 0.6718290), ("SII", 0.6732670), 0.42, 1.47),
+
+JWST_DELTA_GRID, JWST_DELTA_PRIOR_WEIGHTS = uniform_midpoint_rule(
+    lower=1.0,
+    upper=3.0,
+    cells=5,
 )
-PASSAGE_MINIMUM_RATIO_CONSTRAINTS = (
-    (("Hgamma", 0.4341684), ("Hbeta", 0.4862683), 2.10),
-    (("Hbeta", 0.4862683), ("Halpha", 0.6564610), 2.75),
-)
-PASSAGE_LINE_INVENTORIES = {
-    "passage_revision": {
-        "OII",
-        "Hgamma",
-        "Hbeta",
-        "OIII",
-        "Halpha",
-        "NII",
-        "SII",
-        "[SIII]",
-        "PaBeta",
-        "PaAlpha",
-    },
-    "passage_core": {
-        "OII",
-        "Hbeta",
-        "OIII",
-        "Halpha",
-        "[SIII]",
-        "PaBeta",
-        "PaAlpha",
-    },
-    "candidate_default": set(JWST_LINE_TABLE["line_name"]).union({"PaAlpha"}),
-    "expanded_weak": set(JWST_LINE_TABLE["line_name"]).union(
-        {"PaAlpha", "NeIII", "Hdelta", "PaGamma"}
-    ),
+
+JWST_ZETA_RESOLUTION = 0.001
+JWST_ZETA_GRID = np.round(np.arange(0.001, 4.0, JWST_ZETA_RESOLUTION), 3)
+
+PASSAGE_REGIONAL_BACKGROUND_BASES = {
+    "F115W": 4,
+    "F150W": 5,
+    "F200W": 7,
 }
+
+
+# Setup and public entry point
+
+
+@dataclass(frozen=True)
+class JWSTSetup:
+    hyperparams: Hyperparams
+    zeta_grid: np.ndarray
+    delta_grid: np.ndarray
+    delta_prior_weights: np.ndarray
+    zeta_resolution: float
+
+
+def build_jwst_setup(
+    data,
+    *,
+    observed_intervals=None,
+    maximum_missing_cells=1,
+    line_inventory="passage_revision",
+    weak_location=PASSAGE_WEAK_LOCATION,
+    weak_scale=PASSAGE_WEAK_SCALE,
+    strong_location=PASSAGE_STRONG_LOCATION,
+    strong_scale=PASSAGE_STRONG_SCALE,
+    background_bases_by_filter=None,
+    boundary_knot_cells=5,
+    extra_interior_knots_by_filter=None,
+    zeta_grid=None,
+    delta_grid=None,
+    delta_prior_weights=None,
+    zeta_resolution=JWST_ZETA_RESOLUTION,
+):
+    """Build the finalized PASSAGE/JWST model setup.
+
+    By default, one observable interval per filter is derived from its first
+    and last retained wavelengths. Internal gaps containing more than
+    ``maximum_missing_cells`` expected cells emit a data-quality warning but
+    do not split line eligibility. Passing ``observed_intervals`` explicitly
+    overrides this inference.
+    """
+    if observed_intervals is None:
+        from meldz.io import observed_intervals_from_filters
+
+        observed_intervals = observed_intervals_from_filters(
+            data,
+            maximum_missing_cells=maximum_missing_cells,
+        )
+    return _build_configurable_jwst_setup(
+        data,
+        observed_intervals=observed_intervals,
+        line_inventory=line_inventory,
+        weak_location=weak_location,
+        weak_scale=weak_scale,
+        strong_location=strong_location,
+        strong_scale=strong_scale,
+        background_bases_by_filter=background_bases_by_filter,
+        boundary_knot_cells=boundary_knot_cells,
+        extra_interior_knots_by_filter=extra_interior_knots_by_filter,
+        zeta_grid=zeta_grid,
+        delta_grid=delta_grid,
+        delta_prior_weights=delta_prior_weights,
+        zeta_resolution=zeta_resolution,
+    )
+
+
+# Current line catalog and physical constraints
+
+
 PASSAGE_REVISION_LINE_TABLE = pd.DataFrame(
     {
         "lab_wavelength": [
@@ -209,6 +140,7 @@ PASSAGE_REVISION_LINE_TABLE = pd.DataFrame(
         ],
     }
 )
+
 PASSAGE_ADDITIONAL_LINES = pd.DataFrame(
     {
         "lab_wavelength": [0.3868760, 0.4101734, 1.0941100],
@@ -216,106 +148,48 @@ PASSAGE_ADDITIONAL_LINES = pd.DataFrame(
     }
 )
 
+PASSAGE_OII_REFERENCE_RATIO = 1.5
+PASSAGE_SII_REFERENCE_RATIO = 1.0 / 1.4
+PASSAGE_OIII_EXACT_RATIO = 3.0
+PASSAGE_SIII_EXACT_RATIO = 2.48
+PASSAGE_HALPHA_NII_RELATIVE_INTENSITIES = (1.0, 1.0 / 30.0, 1.0 / 10.0)
 
-def _fixed_ratio_feature_hyperparameters(
-    total_location,
-    total_scale,
-    relative_intensities,
-):
-    weights = np.asarray(relative_intensities, dtype=float)
-    if weights.ndim != 1 or weights.size == 0:
-        raise ValueError("relative_intensities must be a nonempty vector")
-    if not np.all(np.isfinite(weights)) or np.any(weights <= 0.0):
-        raise ValueError("relative_intensities must be finite and positive")
-    weights = weights / weights.sum()
-    return weights * float(total_location), weights * float(total_scale)
-
-
-def _free_ratio_feature_hyperparameters(total_location, total_scale, ratio):
-    weights = np.array([1.0, float(ratio)], dtype=float)
-    weights /= weights.sum()
-    locations = weights * float(total_location)
-    scales = weights / np.linalg.norm(weights) * float(total_scale)
-    return locations, scales
-
-JWST_MISSING_INTERVALS = np.array(
-    [
-        [1.28, 1.33],
-        [1.67, 1.78],
-    ],
-    dtype=float,
+PASSAGE_RATIO_CONSTRAINTS = (
+    (("OII", 0.3729875), ("OII", 0.3727092), 0.38, 1.50),
+    (("SII", 0.6718290), ("SII", 0.6732670), 0.42, 1.47),
 )
-LEGACY_JWST_DELTA_GRID = np.array([1.0, 1.5, 2.0, 2.5, 3.0])
-JWST_DELTA_GRID, JWST_DELTA_PRIOR_WEIGHTS = uniform_midpoint_rule(
-    lower=1.0,
-    upper=3.0,
-    cells=5,
+
+PASSAGE_MINIMUM_RATIO_CONSTRAINTS = (
+    (("Hgamma", 0.4341684), ("Hbeta", 0.4862683), 2.10),
+    (("Hbeta", 0.4862683), ("Halpha", 0.6564610), 2.75),
 )
-JWST_ZETA_RESOLUTION = 0.001
-JWST_ZETA_GRID = np.round(np.arange(0.001, 4.0, JWST_ZETA_RESOLUTION), 3)
-REVISION_ZETA_MAX = 4.0
-REVISION_ZETA_GRID = JWST_ZETA_GRID.copy()
-PASSAGE_REGIONAL_BACKGROUND_BASES = {
-    "F115W": 4,
-    "F150W": 5,
-    "F200W": 7,
-}
 
 
-@dataclass(frozen=True)
-class JWSTSetup:
-    hyperparams: Hyperparams
-    zeta_grid: np.ndarray
-    delta_grid: np.ndarray
-    delta_prior_weights: np.ndarray
-    zeta_resolution: float
+# Configuration and prior helpers
 
 
-def _error_column(data):
-    if "err" in data.columns:
-        return "err"
-    if "error" in data.columns:
-        return "error"
-    raise ValueError("JWST spectrum data must contain an 'err' or 'error' column")
-
-
-def _coverage_from_observed_intervals(lambdas, observed_intervals):
-    intervals = np.asarray(observed_intervals, dtype=float)
-    if intervals.ndim != 2 or intervals.shape[1] != 2 or intervals.shape[0] == 0:
-        raise ValueError("observed_intervals must be a nonempty sequence of (lower, upper) pairs")
-    if not np.all(np.isfinite(intervals)):
-        raise ValueError("observed_intervals must contain only finite values")
-    if np.any(intervals[:, 0] >= intervals[:, 1]):
-        raise ValueError("each observed interval must have lower < upper")
-    if np.any(intervals[1:, 0] < intervals[:-1, 1]):
-        raise ValueError("observed_intervals must be ordered and non-overlapping")
-
-    covered = np.zeros(len(lambdas), dtype=bool)
-    for lower, upper in intervals:
-        interval_mask = (lower <= lambdas) & (lambdas <= upper)
-        if not np.any(interval_mask):
-            raise ValueError(
-                f"observed interval ({lower}, {upper}) contains no spectrum wavelengths"
-            )
-        covered |= interval_mask
-    if not np.all(covered):
-        raise ValueError("spectrum wavelengths fall outside observed_intervals")
-
-    missing_intervals = np.column_stack(
-        [intervals[:-1, 1], intervals[1:, 0]]
-    )
-    return float(intervals[0, 0]), float(intervals[-1, 1]), missing_intervals
-
-
-def build_legacy_jwst_setup(
+def _build_configurable_jwst_setup(
     data,
     *,
+    observed_intervals,
+    line_inventory="passage_revision",
+    weak_location=PASSAGE_WEAK_LOCATION,
+    weak_scale=PASSAGE_WEAK_SCALE,
+    strong_location=PASSAGE_STRONG_LOCATION,
+    strong_scale=PASSAGE_STRONG_SCALE,
+    background_bases_by_filter=None,
+    boundary_knot_cells=5,
+    extra_interior_knots_by_filter=None,
     zeta_grid=None,
     delta_grid=None,
     delta_prior_weights=None,
     zeta_resolution=JWST_ZETA_RESOLUTION,
 ):
-    """Build the model setup used for the originally submitted manuscript."""
+    """Construct the current line priors, background, and integration grids."""
+    if delta_grid is None:
+        delta_grid = JWST_DELTA_GRID
+        if delta_prior_weights is None:
+            delta_prior_weights = JWST_DELTA_PRIOR_WEIGHTS
     data = pd.DataFrame(data)
     required = {"wavelength", "flux"}
     missing = required.difference(data.columns)
@@ -337,83 +211,11 @@ def build_legacy_jwst_setup(
     if np.any(err <= 0.0):
         n_bad = int(np.sum(err <= 0.0))
         raise ValueError(f"JWST spectrum error values must be positive; found {n_bad} non-positive values")
-    line_table = JWST_LINE_TABLE.copy()
-    line_priors = JWST_LINE_PRIORS.copy()
-    eta_fac = line_table["eta_fac"].to_numpy(float)
-    eta_parent_ind = line_table["eta_parent_ind"].to_numpy(int)
-
-    hyperparams = Hyperparams(
-        lambdas=lambdas,
-        err=err,
-        lab=line_table["lab_wavelength"].to_numpy(float),
-        lines=line_table["line_name"].astype(str).tolist(),
-        eta_fac=eta_fac,
-        eta_parent_ind=eta_parent_ind,
-        lab_free_ind=np.where(eta_parent_ind == 0)[0] + 1,
-        lab_fix_ind=np.where(eta_parent_ind != 0)[0] + 1,
-        n_bases=15,
-        degree=3,
-        zmin=0.0,
-        zmax=4.0,
-        lower=float(np.min(lambdas)),
-        upper=float(np.max(lambdas)),
-        missing_intervals=JWST_MISSING_INTERVALS.copy(),
-        a0=5.0,
-        b0=10.0,
-        a1=0.0,
-        b1=30.0,
-        a4=3.0,
-        b4=3.0,
-        a2_vec=line_priors["a2"].to_numpy(float),
-        b2_vec=line_priors["b2"].to_numpy(float),
-        minimum_ratio_constraints=SUBMITTED_MINIMUM_RATIO_CONSTRAINTS,
-    )
-    resolved_delta_grid = np.asarray(
-        LEGACY_JWST_DELTA_GRID if delta_grid is None else delta_grid,
-        dtype=float,
-    )
+    resolved_delta_grid = np.asarray(delta_grid, dtype=float)
     resolved_delta_weights = validated_quadrature_weights(
-        resolved_delta_grid,
-        delta_prior_weights,
+        resolved_delta_grid, delta_prior_weights,
     )
-    return JWSTSetup(
-        hyperparams=hyperparams,
-        zeta_grid=np.asarray(JWST_ZETA_GRID if zeta_grid is None else zeta_grid, dtype=float),
-        delta_grid=resolved_delta_grid,
-        delta_prior_weights=resolved_delta_weights,
-        zeta_resolution=float(zeta_resolution),
-    )
-
-
-def _build_configurable_jwst_setup(
-    data,
-    *,
-    observed_intervals,
-    line_inventory="passage_revision",
-    weak_location=PASSAGE_WEAK_LOCATION,
-    weak_scale=PASSAGE_WEAK_SCALE,
-    strong_location=PASSAGE_STRONG_LOCATION,
-    strong_scale=PASSAGE_STRONG_SCALE,
-    background_bases_by_filter=None,
-    boundary_knot_cells=5,
-    extra_interior_knots_by_filter=None,
-    zeta_grid=None,
-    delta_grid=None,
-    delta_prior_weights=None,
-    zeta_resolution=JWST_ZETA_RESOLUTION,
-):
-    """Build the PASSAGE-informed prior-sensitivity specification."""
-    if delta_grid is None:
-        delta_grid = JWST_DELTA_GRID
-        if delta_prior_weights is None:
-            delta_prior_weights = JWST_DELTA_PRIOR_WEIGHTS
-    setup = build_legacy_jwst_setup(
-        data,
-        zeta_grid=REVISION_ZETA_GRID if zeta_grid is None else zeta_grid,
-        delta_grid=delta_grid,
-        delta_prior_weights=delta_prior_weights,
-        zeta_resolution=zeta_resolution,
-    )
+    degree = 3
     if line_inventory not in PASSAGE_LINE_INVENTORIES:
         choices = ", ".join(sorted(PASSAGE_LINE_INVENTORIES))
         raise ValueError(f"line_inventory must be one of: {choices}")
@@ -422,9 +224,8 @@ def _build_configurable_jwst_setup(
     if weak_scale <= 0.0 or strong_scale <= 0.0:
         raise ValueError("weak_scale and strong_scale must be positive")
 
-    hp = setup.hyperparams
     lower, upper, missing_intervals = _coverage_from_observed_intervals(
-        hp.lambdas,
+        lambdas,
         observed_intervals,
     )
     line_table = pd.concat(
@@ -516,7 +317,7 @@ def _build_configurable_jwst_setup(
     regional_knots = ()
     regional_labels = None
     regional_bases = ()
-    regional_n_bases = hp.n_bases
+    regional_n_bases = 15
     if "filter" in data.columns:
         filter_values = data["filter"].astype(str).to_numpy()
         present_filters = [
@@ -541,7 +342,7 @@ def _build_configurable_jwst_setup(
         knot_rows = []
         for name, count in zip(present_filters, regional_bases):
             wave = data.loc[data["filter"].astype(str) == name, "wavelength"].to_numpy(float)
-            interior = np.quantile(wave, np.linspace(0., 1., count - hp.degree + 1)[1:-1])
+            interior = np.quantile(wave, np.linspace(0., 1., count - degree + 1)[1:-1])
             knots = interior
             if boundary_knot_cells is not None:
                 cells = int(boundary_knot_cells)
@@ -556,11 +357,16 @@ def _build_configurable_jwst_setup(
                 knots = np.sort(np.r_[knots, (knots[i]+knots[i+1])/2])
             knot_rows.append(tuple(knots))
         regional_knots = tuple(knot_rows)
-        regional_bases = tuple(len(knots) + hp.degree + 1 for knots in regional_knots)
+        regional_bases = tuple(len(knots) + degree + 1 for knots in regional_knots)
         regional_n_bases = sum(regional_bases)
 
-    hyperparams = replace(
-        hp,
+    hyperparams = Hyperparams(
+        lambdas=lambdas,
+        err=err,
+        degree=degree,
+        b0=10.0,
+        a1=0.0,
+        b1=30.0,
         lab=lab,
         lines=lines,
         eta_fac=eta_fac,
@@ -574,7 +380,7 @@ def _build_configurable_jwst_setup(
         a4=3.0,
         b4=3.0,
         zmin=0.0,
-        zmax=REVISION_ZETA_MAX,
+        zmax=4.0,
         lower=lower,
         upper=upper,
         missing_intervals=missing_intervals,
@@ -584,55 +390,116 @@ def _build_configurable_jwst_setup(
         background_knots_by_region=regional_knots,
         a0=0.0,
     )
-    return replace(setup, hyperparams=hyperparams)
-
-
-def build_jwst_setup(
-    data,
-    *,
-    observed_intervals=None,
-    maximum_missing_cells=1,
-    line_inventory="passage_revision",
-    weak_location=PASSAGE_WEAK_LOCATION,
-    weak_scale=PASSAGE_WEAK_SCALE,
-    strong_location=PASSAGE_STRONG_LOCATION,
-    strong_scale=PASSAGE_STRONG_SCALE,
-    background_bases_by_filter=None,
-    boundary_knot_cells=5,
-    extra_interior_knots_by_filter=None,
-    zeta_grid=None,
-    delta_grid=None,
-    delta_prior_weights=None,
-    zeta_resolution=JWST_ZETA_RESOLUTION,
-):
-    """Build the finalized PASSAGE/JWST model setup.
-
-    By default, one observable interval per filter is derived from its first
-    and last retained wavelengths. Internal gaps containing more than
-    ``maximum_missing_cells`` expected cells emit a data-quality warning but
-    do not split line eligibility. Passing ``observed_intervals`` explicitly
-    overrides this inference.
-    """
-    if observed_intervals is None:
-        from meldz.io import observed_intervals_from_filters
-
-        observed_intervals = observed_intervals_from_filters(
-            data,
-            maximum_missing_cells=maximum_missing_cells,
-        )
-    return _build_configurable_jwst_setup(
-        data,
-        observed_intervals=observed_intervals,
-        line_inventory=line_inventory,
-        weak_location=weak_location,
-        weak_scale=weak_scale,
-        strong_location=strong_location,
-        strong_scale=strong_scale,
-        background_bases_by_filter=background_bases_by_filter,
-        boundary_knot_cells=boundary_knot_cells,
-        extra_interior_knots_by_filter=extra_interior_knots_by_filter,
-        zeta_grid=zeta_grid,
-        delta_grid=delta_grid,
-        delta_prior_weights=delta_prior_weights,
-        zeta_resolution=zeta_resolution,
+    return JWSTSetup(
+        hyperparams=hyperparams,
+        zeta_grid=np.asarray(JWST_ZETA_GRID if zeta_grid is None else zeta_grid, dtype=float),
+        delta_grid=resolved_delta_grid,
+        delta_prior_weights=resolved_delta_weights,
+        zeta_resolution=float(zeta_resolution),
     )
+
+
+def _fixed_ratio_feature_hyperparameters(
+    total_location,
+    total_scale,
+    relative_intensities,
+):
+    weights = np.asarray(relative_intensities, dtype=float)
+    if weights.ndim != 1 or weights.size == 0:
+        raise ValueError("relative_intensities must be a nonempty vector")
+    if not np.all(np.isfinite(weights)) or np.any(weights <= 0.0):
+        raise ValueError("relative_intensities must be finite and positive")
+    weights = weights / weights.sum()
+    return weights * float(total_location), weights * float(total_scale)
+
+
+def _free_ratio_feature_hyperparameters(total_location, total_scale, ratio):
+    weights = np.array([1.0, float(ratio)], dtype=float)
+    weights /= weights.sum()
+    locations = weights * float(total_location)
+    scales = weights / np.linalg.norm(weights) * float(total_scale)
+    return locations, scales
+
+
+def _error_column(data):
+    if "err" in data.columns:
+        return "err"
+    if "error" in data.columns:
+        return "error"
+    raise ValueError("JWST spectrum data must contain an 'err' or 'error' column")
+
+
+def _coverage_from_observed_intervals(lambdas, observed_intervals):
+    intervals = np.asarray(observed_intervals, dtype=float)
+    if intervals.ndim != 2 or intervals.shape[1] != 2 or intervals.shape[0] == 0:
+        raise ValueError("observed_intervals must be a nonempty sequence of (lower, upper) pairs")
+    if not np.all(np.isfinite(intervals)):
+        raise ValueError("observed_intervals must contain only finite values")
+    if np.any(intervals[:, 0] >= intervals[:, 1]):
+        raise ValueError("each observed interval must have lower < upper")
+    if np.any(intervals[1:, 0] < intervals[:-1, 1]):
+        raise ValueError("observed_intervals must be ordered and non-overlapping")
+
+    covered = np.zeros(len(lambdas), dtype=bool)
+    for lower, upper in intervals:
+        interval_mask = (lower <= lambdas) & (lambdas <= upper)
+        if not np.any(interval_mask):
+            raise ValueError(
+                f"observed interval ({lower}, {upper}) contains no spectrum wavelengths"
+            )
+        covered |= interval_mask
+    if not np.all(covered):
+        raise ValueError("spectrum wavelengths fall outside observed_intervals")
+
+    missing_intervals = np.column_stack(
+        [intervals[:-1, 1], intervals[1:, 0]]
+    )
+    return float(intervals[0, 0]), float(intervals[-1, 1]), missing_intervals
+
+
+PASSAGE_PRIOR_CONFIGURATIONS = {
+    "passage_calibrated_primary": {
+        "weak_location": 0.05,
+        "weak_scale": 0.025,
+        "strong_location": 0.10,
+        "strong_scale": 0.05,
+    },
+    "higher_scale_sensitivity": {
+        "weak_location": 0.08,
+        "weak_scale": 0.04,
+        "strong_location": 0.20,
+        "strong_scale": 0.10,
+    },
+}
+
+
+# Alternative line inventories
+
+
+PASSAGE_LINE_INVENTORIES = {
+    "passage_revision": {
+        "OII",
+        "Hgamma",
+        "Hbeta",
+        "OIII",
+        "Halpha",
+        "NII",
+        "SII",
+        "[SIII]",
+        "PaBeta",
+        "PaAlpha",
+    },
+    "passage_core": {
+        "OII",
+        "Hbeta",
+        "OIII",
+        "Halpha",
+        "[SIII]",
+        "PaBeta",
+        "PaAlpha",
+    },
+    "candidate_default": set(PASSAGE_REVISION_LINE_TABLE["line_name"]),
+    "expanded_weak": set(PASSAGE_REVISION_LINE_TABLE["line_name"]).union(
+        {"NeIII", "Hdelta", "PaGamma"}
+    ),
+}

@@ -8,10 +8,7 @@ import pandas as pd
 from meldz.model import compute_phi_matrix, get_active
 
 
-def _get_pyplot():
-    import matplotlib.pyplot as plt
-
-    return plt
+# Standard spectrum and redshift plots
 
 
 def use_plot_style():
@@ -32,53 +29,6 @@ def use_plot_style():
         "axes.grid": False,
         "pdf.fonttype": 42,
     })
-
-
-def _as_frame(data):
-    if isinstance(data, pd.DataFrame):
-        return data.copy()
-    return pd.DataFrame(data)
-
-
-def _resolve_column(frame, candidates, explicit, label):
-    if explicit is not None:
-        if explicit not in frame.columns:
-            raise ValueError(f"{label} column '{explicit}' is not present")
-        return explicit
-    for candidate in candidates:
-        if candidate in frame.columns:
-            return candidate
-    raise ValueError(f"could not find {label} column; tried {candidates}")
-
-
-def _contiguous_segments(x, gap_factor):
-    if x.size <= 1:
-        return [np.arange(x.size)]
-    dx = np.diff(x)
-    positive_dx = dx[dx > 0.0]
-    if positive_dx.size == 0:
-        return [np.arange(x.size)]
-    typical_dx = np.median(positive_dx)
-    breaks = np.where(dx > gap_factor * typical_dx)[0] + 1
-    return np.split(np.arange(x.size), breaks)
-
-
-def _binned_step_xy(x, y):
-    x = np.asarray(x, dtype=float)
-    y = np.asarray(y, dtype=float)
-    if x.size == 0:
-        return x, y
-    if x.size == 1:
-        half_width = 0.5
-        edges = np.array([x[0] - half_width, x[0] + half_width])
-    else:
-        mids = 0.5 * (x[:-1] + x[1:])
-        left = x[0] - 0.5 * (x[1] - x[0])
-        right = x[-1] + 0.5 * (x[-1] - x[-2])
-        edges = np.concatenate(([left], mids, [right]))
-    x_step = np.repeat(edges, 2)[1:-1]
-    y_step = np.repeat(y, 2)
-    return x_step, y_step
 
 
 def plot_spectrum(
@@ -122,6 +72,152 @@ def plot_spectrum(
     return fig, ax
 
 
+def plot_fitted_spectrum(
+    data,
+    fit_result,
+    hyperparams,
+    wavelength_col="wavelength",
+    flux_col="flux",
+    error_col=None,
+    show_errors=False,
+    show_line_labels=True,
+    group_line_labels=True,
+    line_group_tol=0.02,
+    line_marker_color="0.4",
+    label_offset_points=0.25,
+    ax=None,
+    show_legend=True,
+):
+    fig, ax = plot_spectrum(
+        data,
+        wavelength_col=wavelength_col,
+        flux_col=flux_col,
+        error_col=error_col,
+        show_errors=show_errors,
+        ax=ax,
+    )
+
+    frame = _as_frame(data).sort_values(wavelength_col)
+    x = frame[wavelength_col].to_numpy(float)
+    zeta = float(fit_result["zeta_hat"])
+    delta = float(fit_result["delta_hat"])
+    eta = np.asarray(fit_result["eta_fit"], dtype=float)
+
+    null_model = (
+        fit_result["alt_model"]
+        if "alt_model" in fit_result
+        else fit_result["null_model"]
+    )
+    background = (
+        float(fit_result["alpha_hat"])
+        + null_model["X_perp"] @ np.asarray(fit_result["beta_hat"], dtype=float)
+    )
+    W = fit_result.get("W")
+    if W is None:
+        W = null_model["M_X_perp"] @ null_model["M_ones"] @ compute_phi_matrix(zeta, delta, hyperparams)
+    W = np.asarray(W, dtype=float)
+    total = background + W @ eta
+
+    segments = _contiguous_segments(x, gap_factor=5.0)
+    for idx in segments:
+        ax.plot(x[idx], background[idx], color="0.6", linestyle="--",
+                linewidth=0.8, label="_background")
+        ax.plot(x[idx], total[idx], color="black", linewidth=1.1, label="_fit")
+
+    active_obj = get_active(hyperparams.lambdas, np.array([zeta]), hyperparams)
+    active_star = active_obj["active_star"].ravel().astype(bool)
+    active = active_obj["active"].ravel().astype(bool)
+    shifts = active_obj["shift"].ravel()
+    display_names = {
+        "OII": r"[O II]", "OIII": r"[O III]", "NII": r"[N II]",
+        "SII": r"[S II]", "[SIII]": r"[S III]",
+        "Halpha": r"H$\alpha$", "Hbeta": r"H$\beta$",
+        "Hgamma": r"H$\gamma$", "PaAlpha": r"Pa$\alpha$",
+        "PaBeta": r"Pa$\beta$",
+    }
+    labels = np.asarray(
+        [display_names.get(str(line), str(line)) for line in hyperparams.lines],
+        dtype=object,
+    )
+    marker_items = list(zip(shifts[active_star], labels[active_star], active[active_star]))
+    for shift, _label, is_free_column in marker_items:
+        linestyle = "--" if is_free_column else ":"
+        ax.axvline(
+            shift,
+            color=line_marker_color,
+            linestyle=linestyle,
+            linewidth=0.8,
+            alpha=0.7,
+        )
+    if show_line_labels:
+        label_items = []
+        for shift, label, _is_free_column in marker_items:
+            label_items.append({"shifts": [float(shift)], "label": str(label)})
+        if group_line_labels:
+            label_items = []
+            for shift, label, _is_free_column in marker_items:
+                shift = float(shift)
+                label = str(label)
+                if (
+                    label_items
+                    and shift - label_items[-1]["shifts"][-1] <= line_group_tol
+                ):
+                    label_items[-1]["shifts"].append(shift)
+                    if label not in label_items[-1]["labels"]:
+                        label_items[-1]["labels"].append(label)
+                    label_items[-1]["label"] = "/".join(label_items[-1]["labels"])
+                else:
+                    label_items.append({"shifts": [shift], "labels": [label], "label": label})
+        for item in label_items:
+            shift = float(np.min(item["shifts"]))
+            ax.annotate(
+                item["label"],
+                xy=(shift, 0.98),
+                xycoords=ax.get_xaxis_transform(),
+                xytext=(-label_offset_points, 0),
+                textcoords="offset points",
+                rotation=90,
+                ha="right",
+                va="top",
+                fontsize=7,
+                color=line_marker_color,
+            )
+
+    if show_legend:
+        from matplotlib.lines import Line2D
+
+        handles = [
+            Line2D([], [], color="0.45", linewidth=0.8, label="Observed spectrum"),
+            Line2D([], [], color="black", linewidth=1.1, label="Conditional mean fit"),
+            Line2D([], [], color="0.6", linewidth=0.8, linestyle="--", label="Background"),
+        ]
+        ax.legend(handles=handles, frameon=False, fontsize=8, loc="upper right")
+    ax.set_title(f"Conditional fit at $z={zeta:.3f}$")
+    fig.tight_layout()
+    return fig, ax
+
+
+def plot_redshift_summary(fit_result, zoom_half_width=0.03):
+    """Show the full conditional redshift posterior and a view near its MAP.
+
+    Gray bands mark the connected HPD intervals. Probabilities are grid-cell
+    masses, conditional on the redshift-linked emission-line model.
+    """
+    plt = _get_pyplot()
+    fig, axes = plt.subplots(1, 2, figsize=(10, 3.4))
+    for ax in axes:
+        plot_redshift_posterior(fit_result["zeta_posterior"], ax=ax)
+        ax.set_ylabel("Conditional posterior probability")
+        for interval in fit_result["hpd_set"].itertuples():
+            ax.axvspan(interval.lower, interval.upper, color="0.9", zorder=-1)
+    axes[0].set_title("Full redshift range")
+    z_map = fit_result["zeta_hat"]
+    axes[1].set_xlim(z_map - zoom_half_width, z_map + zoom_half_width)
+    axes[1].set_title("Near the MAP redshift")
+    fig.tight_layout()
+    return fig, axes
+
+
 def plot_redshift_posterior(posterior, zeta_col="zeta", weight_col="post_weight", ax=None):
     frame = _as_frame(posterior).sort_values(zeta_col)
     weights = frame[weight_col].to_numpy(float)
@@ -145,23 +241,64 @@ def plot_redshift_posterior(posterior, zeta_col="zeta", weight_col="post_weight"
     return fig, ax
 
 
-def plot_redshift_summary(fit_result, zoom_half_width=0.03):
-    """Show the full conditional redshift posterior and a view near its MAP.
+# Predictive and residual plots
 
-    Gray bands mark the connected HPD intervals. Probabilities are grid-cell
-    masses, conditional on the redshift-linked emission-line model.
+
+def plot_predictive_spectrum(data, draws, ax=None):
+    """Plot observed flux, predictive medians, and pointwise 95% predictive bands.
+
+    ``draws`` is returned by sample_four_model_predictive. Filter labels keep
+    the wavelength regions separate; otherwise gaps are inferred from spacing.
     """
+    frame = _as_frame(data).reset_index(drop=True)
+    replicated = np.asarray(draws["y_tilde"], dtype=float)
+    summary = frame[["wavelength", "flux"]].copy()
+    summary["median"] = np.median(replicated, axis=0)
+    summary["lower"] = np.quantile(replicated, 0.025, axis=0)
+    summary["upper"] = np.quantile(replicated, 0.975, axis=0)
+    if "filter" in frame:
+        summary["segment"] = frame["filter"]
+    else:
+        summary["segment"] = 0
+        for segment, indices in enumerate(_contiguous_segments(frame.wavelength.to_numpy(), 5.0)):
+            summary.loc[indices, "segment"] = segment
+    fig, ax = plot_posterior_predictive(summary, ax=ax)
+    component = draws.get("component")
+    if component:
+        ax.set_title(f"Posterior predictive check under {component}")
+    fig.tight_layout()
+    return fig, ax
+
+
+def plot_residual_diagnostics(data, draws):
+    """Show standardized residuals by wavelength and a standard-normal Q-Q plot.
+
+    Residuals subtract the posterior mean spectrum and divide by the modeled
+    observation standard deviation, as in the paper's residual assessment.
+    """
+    from scipy.stats import norm
+
+    frame = _as_frame(data).reset_index(drop=True)
+    mean_fit = np.mean(np.asarray(draws["m"], dtype=float), axis=0)
+    residual = (frame.flux.to_numpy() - mean_fit) / np.asarray(draws["predictive_sd"])
     plt = _get_pyplot()
-    fig, axes = plt.subplots(1, 2, figsize=(10, 3.4))
-    for ax in axes:
-        plot_redshift_posterior(fit_result["zeta_posterior"], ax=ax)
-        ax.set_ylabel("Conditional posterior probability")
-        for interval in fit_result["hpd_set"].itertuples():
-            ax.axvspan(interval.lower, interval.upper, color="0.9", zorder=-1)
-    axes[0].set_title("Full redshift range")
-    z_map = fit_result["zeta_hat"]
-    axes[1].set_xlim(z_map - zoom_half_width, z_map + zoom_half_width)
-    axes[1].set_title("Near the MAP redshift")
+    fig, axes = plt.subplots(1, 2, figsize=(9, 3.1))
+    if "filter" in frame:
+        segments = frame.groupby("filter", sort=False).indices.values()
+    else:
+        segments = _contiguous_segments(frame.wavelength.to_numpy(), 5.0)
+    for indices in segments:
+        axes[0].plot(frame.wavelength.iloc[indices], residual[indices],
+                     color="0.4", linewidth=0.7)
+    axes[0].axhline(0, color="black", linewidth=0.7)
+    for guide in (-2, 2):
+        axes[0].axhline(guide, color="0.7", linestyle="--", linewidth=0.6)
+    axes[0].set(xlabel=r"Observed wavelength ($\mu$m)", ylabel="Standardized residual")
+    probabilities = (np.arange(len(residual)) + 0.5) / len(residual)
+    theoretical = norm.ppf(probabilities)
+    axes[1].plot(theoretical, np.sort(residual), ".", color="0.4", markersize=3)
+    axes[1].plot(theoretical, theoretical, "--", color="0.6", linewidth=0.8)
+    axes[1].set(xlabel="Standard normal quantile", ylabel="Residual quantile")
     fig.tight_layout()
     return fig, axes
 
@@ -228,65 +365,6 @@ def plot_posterior_predictive(
     ax.set_xlabel(r"Observed wavelength ($\mu$m)")
     ax.set_ylabel("Extracted flux")
     return fig, ax
-
-
-def plot_predictive_spectrum(data, draws, ax=None):
-    """Plot observed flux, predictive medians, and pointwise 95% predictive bands.
-
-    ``draws`` is returned by sample_four_model_predictive. Filter labels keep
-    the wavelength regions separate; otherwise gaps are inferred from spacing.
-    """
-    frame = _as_frame(data).reset_index(drop=True)
-    replicated = np.asarray(draws["y_tilde"], dtype=float)
-    summary = frame[["wavelength", "flux"]].copy()
-    summary["median"] = np.median(replicated, axis=0)
-    summary["lower"] = np.quantile(replicated, 0.025, axis=0)
-    summary["upper"] = np.quantile(replicated, 0.975, axis=0)
-    if "filter" in frame:
-        summary["segment"] = frame["filter"]
-    else:
-        summary["segment"] = 0
-        for segment, indices in enumerate(_contiguous_segments(frame.wavelength.to_numpy(), 5.0)):
-            summary.loc[indices, "segment"] = segment
-    fig, ax = plot_posterior_predictive(summary, ax=ax)
-    component = draws.get("component")
-    if component:
-        ax.set_title(f"Posterior predictive check under {component}")
-    fig.tight_layout()
-    return fig, ax
-
-
-def plot_residual_diagnostics(data, draws):
-    """Show standardized residuals by wavelength and a standard-normal Q-Q plot.
-
-    Residuals subtract the posterior mean spectrum and divide by the modeled
-    observation standard deviation, as in the paper's residual assessment.
-    """
-    from scipy.stats import norm
-
-    frame = _as_frame(data).reset_index(drop=True)
-    mean_fit = np.mean(np.asarray(draws["m"], dtype=float), axis=0)
-    residual = (frame.flux.to_numpy() - mean_fit) / np.asarray(draws["predictive_sd"])
-    plt = _get_pyplot()
-    fig, axes = plt.subplots(1, 2, figsize=(9, 3.1))
-    if "filter" in frame:
-        segments = frame.groupby("filter", sort=False).indices.values()
-    else:
-        segments = _contiguous_segments(frame.wavelength.to_numpy(), 5.0)
-    for indices in segments:
-        axes[0].plot(frame.wavelength.iloc[indices], residual[indices],
-                     color="0.4", linewidth=0.7)
-    axes[0].axhline(0, color="black", linewidth=0.7)
-    for guide in (-2, 2):
-        axes[0].axhline(guide, color="0.7", linestyle="--", linewidth=0.6)
-    axes[0].set(xlabel=r"Observed wavelength ($\mu$m)", ylabel="Standardized residual")
-    probabilities = (np.arange(len(residual)) + 0.5) / len(residual)
-    theoretical = norm.ppf(probabilities)
-    axes[1].plot(theoretical, np.sort(residual), ".", color="0.4", markersize=3)
-    axes[1].plot(theoretical, theoretical, "--", color="0.6", linewidth=0.8)
-    axes[1].set(xlabel="Standard normal quantile", ylabel="Residual quantile")
-    fig.tight_layout()
-    return fig, axes
 
 
 def plot_posterior_predictive_diagnostics(
@@ -385,147 +463,7 @@ def plot_posterior_predictive_diagnostics(
     return fig, axes
 
 
-def _top_zeta_modes(zeta_posterior, n_modes):
-    frame = _as_frame(zeta_posterior).sort_values("zeta").reset_index(drop=True)
-    zeta = frame["zeta"].to_numpy(float)
-    weights = frame["post_weight"].to_numpy(float)
-    weights = weights / np.sum(weights)
-    peaks = []
-    for i in range(len(frame)):
-        left_ok = i == 0 or weights[i] >= weights[i - 1]
-        right_ok = i == len(frame) - 1 or weights[i] >= weights[i + 1]
-        if left_ok and right_ok:
-            peaks.append((i, zeta[i], weights[i]))
-    peaks = sorted(peaks, key=lambda item: item[2], reverse=True)
-    return peaks[:n_modes], len(peaks)
-
-
-def _mode_corner_variables(draws, max_eta, include_delta=True):
-    eta_cols = [col for col in draws.columns if str(col).startswith("eta:")]
-    eta_cols = [
-        col for col in eta_cols
-        if np.isfinite(draws[col].to_numpy(float)).any()
-    ]
-    eta_cols = sorted(
-        eta_cols,
-        key=lambda col: np.nanmean(np.abs(draws[col].to_numpy(float))),
-        reverse=True,
-    )[:max_eta]
-    variables = ["zeta"]
-    if include_delta:
-        variables.append("delta")
-    variables.extend(eta_cols)
-    return variables
-
-
-def _plot_corner_grid(draws, variables, title):
-    plt = _get_pyplot()
-    n_vars = len(variables)
-    fig, axes = plt.subplots(
-        n_vars,
-        n_vars,
-        figsize=(max(4.0, 1.8 * n_vars), max(4.0, 1.8 * n_vars)),
-        squeeze=False,
-    )
-    labels = [var.replace("eta:", "") for var in variables]
-    for row, yvar in enumerate(variables):
-        for col, xvar in enumerate(variables):
-            ax = axes[row, col]
-            if row == col:
-                values = draws[xvar].to_numpy(float)
-                values = values[np.isfinite(values)]
-                ax.hist(values, bins=min(24, max(6, values.size // 2)), color="0.75", edgecolor="black")
-            elif row > col:
-                pair = draws[[xvar, yvar]].dropna()
-                ax.scatter(pair[xvar], pair[yvar], s=8, color="black", alpha=0.45, linewidths=0)
-            else:
-                ax.axis("off")
-
-            if row == n_vars - 1:
-                ax.set_xlabel(labels[col], fontsize=8)
-            else:
-                ax.set_xticklabels([])
-            if col == 0 and row > 0:
-                ax.set_ylabel(labels[row], fontsize=8)
-            elif col != 0:
-                ax.set_yticklabels([])
-            ax.tick_params(labelsize=7)
-    fig.suptitle(title, fontsize=10)
-    fig.tight_layout()
-    return fig, axes
-
-
-def _apply_peak_xticks(ax, peaks, min_separation=0.08, fontsize=10.0):
-    """Add posterior peak redshifts to the x-axis ticks and prune collisions."""
-    from matplotlib.transforms import ScaledTranslation
-
-    peaks = np.asarray(peaks, dtype=float)
-    peaks = peaks[np.isfinite(peaks)]
-    if peaks.size == 0:
-        return
-    existing_ticks = ax.get_xticks()
-    kept_ticks = [
-        float(tick)
-        for tick in existing_ticks
-        if np.all(np.abs(float(tick) - peaks) >= min_separation)
-    ]
-    tick_items = [(tick, f"{tick:g}", False) for tick in kept_ticks]
-    tick_items.extend((float(peak), f"{float(peak):.3f}", True) for peak in peaks)
-    tick_items = sorted(tick_items, key=lambda item: item[0])
-    ax.set_xticks([item[0] for item in tick_items])
-    labels = ax.set_xticklabels(
-        [item[1] for item in tick_items],
-        rotation=55.0,
-        ha="right",
-        fontsize=fontsize,
-    )
-
-    peak_indices = [i for i, item in enumerate(tick_items) if item[2]]
-    clusters = []
-    current = []
-    for idx in peak_indices:
-        if current and tick_items[idx][0] - tick_items[current[-1]][0] >= min_separation:
-            clusters.append(current)
-            current = []
-        current.append(idx)
-    if current:
-        clusters.append(current)
-
-    for cluster in clusters:
-        if len(cluster) <= 1:
-            continue
-        center = 0.5 * (len(cluster) - 1)
-        for position, idx in enumerate(cluster):
-            offset_points = 5.0 * (position - center)
-            labels[idx].set_transform(
-                labels[idx].get_transform()
-                + ScaledTranslation(offset_points / 72.0, 0.0, ax.figure.dpi_scale_trans)
-            )
-
-
-def plot_posterior_corner(
-    parameter_draws,
-    variables=None,
-    max_eta=6,
-    include_delta=False,
-    title="Posterior corner",
-):
-    """Plot a compact corner plot from posterior parameter draws.
-
-    By default the automatic variable selection shows ``zeta`` and the largest
-    eta coordinates, omitting grid-valued ``delta`` unless requested.
-    """
-    draws = _as_frame(parameter_draws)
-    if variables is None:
-        variables = _mode_corner_variables(
-            draws,
-            max_eta=max_eta,
-            include_delta=include_delta,
-        )
-    missing = [var for var in variables if var not in draws.columns]
-    if missing:
-        raise ValueError(f"parameter_draws is missing columns: {missing}")
-    return _plot_corner_grid(draws[variables], variables, title)
+# Detailed parameter plots
 
 
 def plot_eta_activation(
@@ -873,6 +811,31 @@ def plot_redshift_eta_summary(
     return fig, axes
 
 
+def plot_posterior_corner(
+    parameter_draws,
+    variables=None,
+    max_eta=6,
+    include_delta=False,
+    title="Posterior corner",
+):
+    """Plot a compact corner plot from posterior parameter draws.
+
+    By default the automatic variable selection shows ``zeta`` and the largest
+    eta coordinates, omitting grid-valued ``delta`` unless requested.
+    """
+    draws = _as_frame(parameter_draws)
+    if variables is None:
+        variables = _mode_corner_variables(
+            draws,
+            max_eta=max_eta,
+            include_delta=include_delta,
+        )
+    missing = [var for var in variables if var not in draws.columns]
+    if missing:
+        raise ValueError(f"parameter_draws is missing columns: {missing}")
+    return _plot_corner_grid(draws[variables], variables, title)
+
+
 def plot_mode_corners(
     parameter_draws,
     fit_result,
@@ -956,126 +919,175 @@ def plot_mode_corners(
     return out
 
 
-def plot_fitted_spectrum(
-    data,
-    fit_result,
-    hyperparams,
-    wavelength_col="wavelength",
-    flux_col="flux",
-    error_col=None,
-    show_errors=False,
-    show_line_labels=True,
-    group_line_labels=True,
-    line_group_tol=0.02,
-    line_marker_color="0.4",
-    label_offset_points=0.25,
-    ax=None,
-    show_legend=True,
-):
-    fig, ax = plot_spectrum(
-        data,
-        wavelength_col=wavelength_col,
-        flux_col=flux_col,
-        error_col=error_col,
-        show_errors=show_errors,
-        ax=ax,
+# Shared plotting helpers
+
+
+def _get_pyplot():
+    import matplotlib.pyplot as plt
+
+    return plt
+
+
+def _as_frame(data):
+    if isinstance(data, pd.DataFrame):
+        return data.copy()
+    return pd.DataFrame(data)
+
+
+def _resolve_column(frame, candidates, explicit, label):
+    if explicit is not None:
+        if explicit not in frame.columns:
+            raise ValueError(f"{label} column '{explicit}' is not present")
+        return explicit
+    for candidate in candidates:
+        if candidate in frame.columns:
+            return candidate
+    raise ValueError(f"could not find {label} column; tried {candidates}")
+
+
+def _contiguous_segments(x, gap_factor):
+    if x.size <= 1:
+        return [np.arange(x.size)]
+    dx = np.diff(x)
+    positive_dx = dx[dx > 0.0]
+    if positive_dx.size == 0:
+        return [np.arange(x.size)]
+    typical_dx = np.median(positive_dx)
+    breaks = np.where(dx > gap_factor * typical_dx)[0] + 1
+    return np.split(np.arange(x.size), breaks)
+
+
+def _binned_step_xy(x, y):
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
+    if x.size == 0:
+        return x, y
+    if x.size == 1:
+        half_width = 0.5
+        edges = np.array([x[0] - half_width, x[0] + half_width])
+    else:
+        mids = 0.5 * (x[:-1] + x[1:])
+        left = x[0] - 0.5 * (x[1] - x[0])
+        right = x[-1] + 0.5 * (x[-1] - x[-2])
+        edges = np.concatenate(([left], mids, [right]))
+    x_step = np.repeat(edges, 2)[1:-1]
+    y_step = np.repeat(y, 2)
+    return x_step, y_step
+
+
+def _top_zeta_modes(zeta_posterior, n_modes):
+    frame = _as_frame(zeta_posterior).sort_values("zeta").reset_index(drop=True)
+    zeta = frame["zeta"].to_numpy(float)
+    weights = frame["post_weight"].to_numpy(float)
+    weights = weights / np.sum(weights)
+    peaks = []
+    for i in range(len(frame)):
+        left_ok = i == 0 or weights[i] >= weights[i - 1]
+        right_ok = i == len(frame) - 1 or weights[i] >= weights[i + 1]
+        if left_ok and right_ok:
+            peaks.append((i, zeta[i], weights[i]))
+    peaks = sorted(peaks, key=lambda item: item[2], reverse=True)
+    return peaks[:n_modes], len(peaks)
+
+
+def _mode_corner_variables(draws, max_eta, include_delta=True):
+    eta_cols = [col for col in draws.columns if str(col).startswith("eta:")]
+    eta_cols = [
+        col for col in eta_cols
+        if np.isfinite(draws[col].to_numpy(float)).any()
+    ]
+    eta_cols = sorted(
+        eta_cols,
+        key=lambda col: np.nanmean(np.abs(draws[col].to_numpy(float))),
+        reverse=True,
+    )[:max_eta]
+    variables = ["zeta"]
+    if include_delta:
+        variables.append("delta")
+    variables.extend(eta_cols)
+    return variables
+
+
+def _plot_corner_grid(draws, variables, title):
+    plt = _get_pyplot()
+    n_vars = len(variables)
+    fig, axes = plt.subplots(
+        n_vars,
+        n_vars,
+        figsize=(max(4.0, 1.8 * n_vars), max(4.0, 1.8 * n_vars)),
+        squeeze=False,
     )
+    labels = [var.replace("eta:", "") for var in variables]
+    for row, yvar in enumerate(variables):
+        for col, xvar in enumerate(variables):
+            ax = axes[row, col]
+            if row == col:
+                values = draws[xvar].to_numpy(float)
+                values = values[np.isfinite(values)]
+                ax.hist(values, bins=min(24, max(6, values.size // 2)), color="0.75", edgecolor="black")
+            elif row > col:
+                pair = draws[[xvar, yvar]].dropna()
+                ax.scatter(pair[xvar], pair[yvar], s=8, color="black", alpha=0.45, linewidths=0)
+            else:
+                ax.axis("off")
 
-    frame = _as_frame(data).sort_values(wavelength_col)
-    x = frame[wavelength_col].to_numpy(float)
-    zeta = float(fit_result["zeta_hat"])
-    delta = float(fit_result["delta_hat"])
-    eta = np.asarray(fit_result["eta_fit"], dtype=float)
-
-    null_model = (
-        fit_result["alt_model"]
-        if "alt_model" in fit_result
-        else fit_result["null_model"]
-    )
-    background = (
-        float(fit_result["alpha_hat"])
-        + null_model["X_perp"] @ np.asarray(fit_result["beta_hat"], dtype=float)
-    )
-    W = fit_result.get("W")
-    if W is None:
-        W = null_model["M_X_perp"] @ null_model["M_ones"] @ compute_phi_matrix(zeta, delta, hyperparams)
-    W = np.asarray(W, dtype=float)
-    total = background + W @ eta
-
-    segments = _contiguous_segments(x, gap_factor=5.0)
-    for idx in segments:
-        ax.plot(x[idx], background[idx], color="0.6", linestyle="--",
-                linewidth=0.8, label="_background")
-        ax.plot(x[idx], total[idx], color="black", linewidth=1.1, label="_fit")
-
-    active_obj = get_active(hyperparams.lambdas, np.array([zeta]), hyperparams)
-    active_star = active_obj["active_star"].ravel().astype(bool)
-    active = active_obj["active"].ravel().astype(bool)
-    shifts = active_obj["shift"].ravel()
-    display_names = {
-        "OII": r"[O II]", "OIII": r"[O III]", "NII": r"[N II]",
-        "SII": r"[S II]", "[SIII]": r"[S III]",
-        "Halpha": r"H$\alpha$", "Hbeta": r"H$\beta$",
-        "Hgamma": r"H$\gamma$", "PaAlpha": r"Pa$\alpha$",
-        "PaBeta": r"Pa$\beta$",
-    }
-    labels = np.asarray(
-        [display_names.get(str(line), str(line)) for line in hyperparams.lines],
-        dtype=object,
-    )
-    marker_items = list(zip(shifts[active_star], labels[active_star], active[active_star]))
-    for shift, _label, is_free_column in marker_items:
-        linestyle = "--" if is_free_column else ":"
-        ax.axvline(
-            shift,
-            color=line_marker_color,
-            linestyle=linestyle,
-            linewidth=0.8,
-            alpha=0.7,
-        )
-    if show_line_labels:
-        label_items = []
-        for shift, label, _is_free_column in marker_items:
-            label_items.append({"shifts": [float(shift)], "label": str(label)})
-        if group_line_labels:
-            label_items = []
-            for shift, label, _is_free_column in marker_items:
-                shift = float(shift)
-                label = str(label)
-                if (
-                    label_items
-                    and shift - label_items[-1]["shifts"][-1] <= line_group_tol
-                ):
-                    label_items[-1]["shifts"].append(shift)
-                    if label not in label_items[-1]["labels"]:
-                        label_items[-1]["labels"].append(label)
-                    label_items[-1]["label"] = "/".join(label_items[-1]["labels"])
-                else:
-                    label_items.append({"shifts": [shift], "labels": [label], "label": label})
-        for item in label_items:
-            shift = float(np.min(item["shifts"]))
-            ax.annotate(
-                item["label"],
-                xy=(shift, 0.98),
-                xycoords=ax.get_xaxis_transform(),
-                xytext=(-label_offset_points, 0),
-                textcoords="offset points",
-                rotation=90,
-                ha="right",
-                va="top",
-                fontsize=7,
-                color=line_marker_color,
-            )
-
-    if show_legend:
-        from matplotlib.lines import Line2D
-
-        handles = [
-            Line2D([], [], color="0.45", linewidth=0.8, label="Observed spectrum"),
-            Line2D([], [], color="black", linewidth=1.1, label="Conditional mean fit"),
-            Line2D([], [], color="0.6", linewidth=0.8, linestyle="--", label="Background"),
-        ]
-        ax.legend(handles=handles, frameon=False, fontsize=8, loc="upper right")
-    ax.set_title(f"Conditional fit at $z={zeta:.3f}$")
+            if row == n_vars - 1:
+                ax.set_xlabel(labels[col], fontsize=8)
+            else:
+                ax.set_xticklabels([])
+            if col == 0 and row > 0:
+                ax.set_ylabel(labels[row], fontsize=8)
+            elif col != 0:
+                ax.set_yticklabels([])
+            ax.tick_params(labelsize=7)
+    fig.suptitle(title, fontsize=10)
     fig.tight_layout()
-    return fig, ax
+    return fig, axes
+
+
+def _apply_peak_xticks(ax, peaks, min_separation=0.08, fontsize=10.0):
+    """Add posterior peak redshifts to the x-axis ticks and prune collisions."""
+    from matplotlib.transforms import ScaledTranslation
+
+    peaks = np.asarray(peaks, dtype=float)
+    peaks = peaks[np.isfinite(peaks)]
+    if peaks.size == 0:
+        return
+    existing_ticks = ax.get_xticks()
+    kept_ticks = [
+        float(tick)
+        for tick in existing_ticks
+        if np.all(np.abs(float(tick) - peaks) >= min_separation)
+    ]
+    tick_items = [(tick, f"{tick:g}", False) for tick in kept_ticks]
+    tick_items.extend((float(peak), f"{float(peak):.3f}", True) for peak in peaks)
+    tick_items = sorted(tick_items, key=lambda item: item[0])
+    ax.set_xticks([item[0] for item in tick_items])
+    labels = ax.set_xticklabels(
+        [item[1] for item in tick_items],
+        rotation=55.0,
+        ha="right",
+        fontsize=fontsize,
+    )
+
+    peak_indices = [i for i, item in enumerate(tick_items) if item[2]]
+    clusters = []
+    current = []
+    for idx in peak_indices:
+        if current and tick_items[idx][0] - tick_items[current[-1]][0] >= min_separation:
+            clusters.append(current)
+            current = []
+        current.append(idx)
+    if current:
+        clusters.append(current)
+
+    for cluster in clusters:
+        if len(cluster) <= 1:
+            continue
+        center = 0.5 * (len(cluster) - 1)
+        for position, idx in enumerate(cluster):
+            offset_points = 5.0 * (position - center)
+            labels[idx].set_transform(
+                labels[idx].get_transform()
+                + ScaledTranslation(offset_points / 72.0, 0.0, ax.figure.dpi_scale_trans)
+            )
