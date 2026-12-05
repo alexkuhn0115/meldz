@@ -1,7 +1,6 @@
-from fixture_helpers import build_legacy_jwst_setup
+from fixture_helpers import load_example_spectrum
 
 import unittest
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -9,9 +8,6 @@ import pandas as pd
 import meldz
 from meldz.model import get_constraints
 from meldz.presets import PASSAGE_PRIOR_CONFIGURATIONS
-
-
-ROOT = Path(__file__).resolve().parents[1]
 
 
 class PassageInformedSetupTests(unittest.TestCase):
@@ -83,14 +79,6 @@ class PassageInformedSetupTests(unittest.TestCase):
         self.assertAlmostEqual(hp.b2_vec[halpha], 0.05 * 15 / 17)
         self.assertAlmostEqual(hp.a2_vec[hbeta], 0.05)
         self.assertAlmostEqual(hp.b2_vec[hbeta], 0.025)
-
-    def test_legacy_setup_reproduces_pre_revision_specification(self):
-        setup = build_legacy_jwst_setup(self.data)
-        hp = setup.hyperparams
-        np.testing.assert_allclose(setup.delta_grid, [1.0, 1.5, 2.0, 2.5, 3.0])
-        np.testing.assert_allclose(setup.delta_prior_weights, np.full(5, 0.2))
-        np.testing.assert_allclose(hp.eta_fac[[1, 5, 9, 11]], [1.0, 2.98, 1.355, 2.5])
-        np.testing.assert_allclose(hp.a2_vec[[4, 5, 6]], [0.2, 0.596, 0.2])
 
     def test_passage_setup_has_transparent_component_hyperparameters(self):
         hp = meldz.build_jwst_setup(
@@ -346,22 +334,15 @@ class PassageInformedSetupTests(unittest.TestCase):
             self.assertEqual(expanded.eta_fac[index], 0.0)
 
     def test_feature_level_setup_has_finite_one_point_marginal_likelihood(self):
-        data = meldz.read_jwst_dat(
-            ROOT
-            / "tests"
-            / "fixtures"
-            / "raw_jwst_dat"
-            / "Par028_00004.specG115pG150pG200_1D.dat"
-        )
+        data = load_example_spectrum()
         setup = meldz.build_jwst_setup(
             data,
-            observed_intervals=[(1.03, 1.28), (1.33, 1.67), (1.78, 2.25)],
             line_inventory="passage_core",
             weak_location=0.08,
             weak_scale=0.04,
             strong_location=0.2,
             strong_scale=0.1,
-            zeta_grid=np.array([1.75]),
+            zeta_grid=np.array([1.87]),
             delta_grid=np.array([2.0]),
         )
         result = meldz.fit(

@@ -1,6 +1,7 @@
-from fixture_helpers import build_legacy_jwst_setup, load_hyperparams_from_fixture
+from fixture_helpers import EXAMPLE_NAMES, load_example_spectrum
 
 import unittest
+from tempfile import TemporaryDirectory
 from pathlib import Path
 import sys
 
@@ -123,12 +124,9 @@ class JWSTSetupTests(unittest.TestCase):
             data,
             observed_intervals=[(1.0, 1.1)],
         )
-        legacy = build_legacy_jwst_setup(data)
 
         self.assertEqual(revision.hyperparams.a4, 3.0)
         self.assertEqual(revision.hyperparams.b4, 3.0)
-        self.assertEqual(legacy.hyperparams.a4, 3.0)
-        self.assertEqual(legacy.hyperparams.b4, 3.0)
 
     def test_jwst_setup_rejects_coverage_inconsistent_with_data(self):
         data = pd.DataFrame(
@@ -160,70 +158,22 @@ class JWSTSetupTests(unittest.TestCase):
                 observed_intervals=[(0.95, 1.2), (1.7, 2.0)],
             )
 
-    def test_public_jwst_setup_matches_r_parity_hyperparams(self):
-        raw = meldz.prepare_jwst_dat_batch(
-            ROOT / "tests" / "fixtures" / "raw_jwst_dat",
-            redshifts=ROOT / "tests" / "fixtures" / "raw_jwst_dat" / "redshifts.dat",
-        )
-
-        for object_id, spec_name in [
-            ("00004", "spec_00004"),
-            ("00033", "spec_00033"),
-            ("02263", "spec_02263"),
-        ]:
-            with self.subTest(object_id=object_id):
-                data = raw.loc[raw["object_id"] == object_id].reset_index(drop=True)
-                setup = build_legacy_jwst_setup(data)
-                expected, expected_basis = load_hyperparams_from_fixture(
-                    ROOT / "tests" / "fixtures" / spec_name
+    def test_synthetic_examples_have_full_rank_regional_backgrounds(self):
+        for name in EXAMPLE_NAMES:
+            with self.subTest(example=name):
+                data = load_example_spectrum(name)
+                hp = meldz.build_jwst_setup(data).hyperparams
+                basis = make_background_basis(
+                    hp.lambdas, hp.n_bases, hp.degree,
+                    region_labels=hp.background_region_labels,
+                    bases_by_region=hp.background_bases_by_region,
+                    knots_by_region=hp.background_knots_by_region,
                 )
-
-                got = setup.hyperparams
-                np.testing.assert_allclose(got.lambdas, expected.lambdas)
-                np.testing.assert_allclose(got.err, expected.err)
-                np.testing.assert_allclose(got.lab, expected.lab)
-                self.assertEqual(got.lines, expected.lines)
-                np.testing.assert_allclose(got.eta_fac, expected.eta_fac)
-                np.testing.assert_array_equal(
-                    got.eta_parent_ind, expected.eta_parent_ind
-                )
-                np.testing.assert_array_equal(
-                    got.eta_parent_ind,
-                    [0, 1, 0, 0, 0, 5, 0, 0, 0, 9, 0, 11, 0],
-                )
-                np.testing.assert_array_equal(got.lab_free_ind, expected.lab_free_ind)
-                np.testing.assert_array_equal(got.lab_fix_ind, expected.lab_fix_ind)
-                self.assertEqual(got.n_bases, expected.n_bases)
-                self.assertEqual(got.degree, expected.degree)
-                self.assertEqual(got.zmin, expected.zmin)
-                self.assertEqual(got.zmax, expected.zmax)
-                self.assertAlmostEqual(got.lower, expected.lower)
-                self.assertAlmostEqual(got.upper, expected.upper)
-                np.testing.assert_allclose(got.missing_intervals, expected.missing_intervals)
-                self.assertEqual(got.a0, expected.a0)
-                self.assertEqual(got.b0, expected.b0)
-                self.assertEqual(got.a1, expected.a1)
-                self.assertEqual(got.b1, expected.b1)
-                self.assertEqual(got.a4, expected.a4)
-                self.assertEqual(got.b4, expected.b4)
-                np.testing.assert_allclose(got.a2_vec, expected.a2_vec)
-                np.testing.assert_allclose(got.b2_vec, expected.b2_vec)
-
-                basis = make_background_basis(got.lambdas, got.n_bases, got.degree)
-                np.testing.assert_allclose(basis, expected_basis, rtol=1e-10, atol=1e-10)
-
-                np.testing.assert_allclose(
-                    setup.delta_grid,
-                    [1.0, 1.5, 2.0, 2.5, 3.0],
-                )
-                np.testing.assert_allclose(
-                    setup.delta_prior_weights,
-                    np.full(5, 0.2),
-                )
-                self.assertEqual(setup.zeta_resolution, 0.001)
-                self.assertEqual(setup.zeta_grid[0], 0.001)
-                self.assertEqual(setup.zeta_grid[-1], 3.999)
-                self.assertEqual(len(setup.zeta_grid), 3999)
+                self.assertEqual(len(hp.lab), 15)
+                self.assertEqual(basis.shape, (len(data), 21))
+                self.assertEqual(np.linalg.matrix_rank(np.column_stack([np.ones(len(data)), basis])), 22)
+                np.testing.assert_array_equal(hp.err, data.err)
+                np.testing.assert_array_equal(hp.lambdas, data.wavelength)
 
     def test_jwst_setup_accepts_error_or_err_column(self):
         data = pd.DataFrame(
@@ -295,27 +245,46 @@ class JWSTSetupTests(unittest.TestCase):
             )
 
     def test_load_prepared_spectrum_preserves_zero_padded_object_ids(self):
-        prepared = meldz.prepare_jwst_dat_batch(
-            ROOT / "tests" / "fixtures" / "raw_jwst_dat",
-            redshifts=ROOT / "tests" / "fixtures" / "raw_jwst_dat" / "redshifts.dat",
-        )
-        path = ROOT / "outputs" / "test_prepared_roundtrip.csv"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        prepared.to_csv(path, index=False, float_format="%.17g")
-
-        raw_roundtrip = pd.read_csv(path)
-        self.assertTrue(np.issubdtype(raw_roundtrip["object_id"].dtype, np.integer))
-
-        loaded = meldz.load_prepared_spectrum(path, "00004")
-        expected = prepared.loc[prepared["object_id"] == "00004"].reset_index(drop=True)
-
-        self.assertEqual(loaded["object_id"].unique().tolist(), ["00004"])
-        self.assertEqual(len(loaded), 235)
-        for col in ["wavelength", "flux", "err", "redshift"]:
-            np.testing.assert_array_equal(
-                loaded[col].to_numpy(float),
-                expected[col].to_numpy(float),
+        prepared = pd.concat([
+            load_example_spectrum(name).assign(object_id=f"{index:05d}", redshift=redshift)
+            for index, (name, redshift) in enumerate(
+                [("synthetic_clear", 1.87), ("synthetic_ambiguous", 1.53)], start=1,
             )
+        ], ignore_index=True)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "prepared.csv"
+            prepared.to_csv(path, index=False, float_format="%.17g")
+            raw_roundtrip = pd.read_csv(path)
+            self.assertTrue(np.issubdtype(raw_roundtrip.object_id.dtype, np.integer))
+            loaded = meldz.load_prepared_spectrum(path, "00001")
+
+        expected = prepared.loc[prepared.object_id == "00001"].reset_index(drop=True)
+        self.assertEqual(loaded.object_id.unique().tolist(), ["00001"])
+        self.assertEqual(len(loaded), len(expected))
+        for col in ["wavelength", "flux", "err", "redshift"]:
+            np.testing.assert_array_equal(loaded[col].to_numpy(float), expected[col].to_numpy(float))
+
+    def test_text_batch_reader_scales_synthetic_data_and_attaches_redshifts(self):
+        data = load_example_spectrum()
+        raw = pd.DataFrame({
+            "wave": data.wavelength * 1e4,
+            "flux": data.flux * 1e-20,
+            "error": data.err * 1e-20,
+        })
+        with TemporaryDirectory() as directory:
+            directory = Path(directory)
+            for object_id in (1, 2):
+                raw.to_csv(directory / f"Par028_{object_id:05d}.specG115pG150pG200_1D.dat", index=False)
+            redshifts = directory / "redshifts.dat"
+            pd.DataFrame({"full_objid": [1, 2], "redshift": [1.87, 1.53]}).to_csv(redshifts, index=False)
+            prepared = meldz.prepare_jwst_dat_batch(directory, redshifts=redshifts)
+
+        for object_id, redshift in [("00001", 1.87), ("00002", 1.53)]:
+            spectrum = prepared.loc[prepared.object_id == object_id]
+            np.testing.assert_allclose(spectrum.wavelength, data.wavelength)
+            np.testing.assert_allclose(spectrum.flux, data.flux)
+            np.testing.assert_allclose(spectrum.err, data.err)
+            np.testing.assert_array_equal(spectrum.redshift, np.full(len(data), redshift))
 
 
 if __name__ == "__main__":

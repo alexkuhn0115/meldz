@@ -1,26 +1,21 @@
-from fixture_helpers import load_hyperparams_from_fixture
-
 """Evidence equivalence and numerical fallback checks for the orthogonal Gaussian update."""
-from pathlib import Path
+
+from fixture_helpers import example_model_inputs
 import unittest
 from unittest.mock import patch
 import numpy as np
-import pandas as pd
 from meldz import model
-
-FIXTURE = Path(__file__).resolve().parents[1] / "tests/fixtures/spec_00033"
 
 
 class GaussianEvidenceUpdateTests(unittest.TestCase):
     def setUp(self):
-        self.hp, _ = load_hyperparams_from_fixture(FIXTURE)
-        self.y = pd.read_csv(FIXTURE / "data.csv").flux.to_numpy(float)
+        self.y, self.hp = example_model_inputs()
 
     def dense_reference(self, y, hp, sigma2, cov_case):
         null = model.compute_null_model(y, hp, sigma2, cov_case)
         context = model.make_alt_context(y, hp, null, sigma2)
-        W = context["M_X_perp_times_M_ones"] @ model.compute_phi_matrix(1.869, 1., hp)
-        active = model.get_active(hp.lambdas, np.array([1.869]), hp)["active"].ravel() == 1
+        W = context["M_X_perp_times_M_ones"] @ model.compute_phi_matrix(1.87, 1., hp)
+        active = model.get_active(hp.lambdas, np.array([1.87]), hp)["active"].ravel() == 1
         a, b = hp.a2_vec[active], hp.b2_vec[active]
         value = model.log_mvn_density(y, hp.a0 + W @ a,
             context["Sigma_star_base"] + (W * b**2) @ W.T)
@@ -29,29 +24,29 @@ class GaussianEvidenceUpdateTests(unittest.TestCase):
     def test_gaussian_density_matches_dense_for_all_covariance_cases(self):
         for case in (1, 2, 3, 4):
             with self.subTest(case=case):
-                null, context, expected = self.dense_reference(self.y, self.hp, .885860422485822, case)
-                result = model.compute_alt_loge_point(self.y, self.hp, 1.869, 1., null, .885860422485822, alt_context=context)
+                null, context, expected = self.dense_reference(self.y, self.hp, 0.5, case)
+                result = model.compute_alt_loge_point(self.y, self.hp, 1.87, 1., null, 0.5, alt_context=context)
                 self.assertAlmostEqual(result["logp_star"], expected, delta=1e-7)
                 self.assertEqual(result["gaussian_backend"], "intensity_space")
 
     def test_fast_path_avoids_observation_sized_density_evaluation(self):
-        null, context, _ = self.dense_reference(self.y, self.hp, .885860422485822, 1)
+        null, context, _ = self.dense_reference(self.y, self.hp, 0.5, 1)
         with patch.object(model, "log_mvn_density", side_effect=AssertionError("dense evaluation")):
-            result = model.compute_alt_loge_point(self.y, self.hp, 1.869, 1., null, .885860422485822, alt_context=context)
+            result = model.compute_alt_loge_point(self.y, self.hp, 1.87, 1., null, 0.5, alt_context=context)
         self.assertEqual(result["gaussian_backend"], "intensity_space")
 
     def test_legacy_context_uses_dense_fallback(self):
-        null, context, expected = self.dense_reference(self.y, self.hp, .885860422485822, 1)
+        null, context, expected = self.dense_reference(self.y, self.hp, 0.5, 1)
         context.pop("background_log_density", None)
-        result = model.compute_alt_loge_point(self.y, self.hp, 1.869, 1., null, .885860422485822, alt_context=context)
+        result = model.compute_alt_loge_point(self.y, self.hp, 1.87, 1., null, 0.5, alt_context=context)
         self.assertEqual(result["gaussian_backend"], "dense_fallback")
         self.assertAlmostEqual(result["logp_star"], expected, delta=1e-10)
 
     def test_large_cancellation_selects_dense_fallback(self):
         # Amplifying the signal creates a large background-to-signal evidence cancellation.
         y = self.y * 10000.
-        null, context, expected = self.dense_reference(y, self.hp, .885860422485822, 1)
-        result = model.compute_alt_loge_point(y, self.hp, 1.869, 1., null, .885860422485822, alt_context=context)
+        null, context, expected = self.dense_reference(y, self.hp, 0.5, 1)
+        result = model.compute_alt_loge_point(y, self.hp, 1.87, 1., null, 0.5, alt_context=context)
         self.assertEqual(result["gaussian_backend"], "dense_fallback")
         self.assertAlmostEqual(result["logp_star"], expected, delta=1e-8)
 

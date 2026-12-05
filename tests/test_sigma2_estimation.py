@@ -1,13 +1,11 @@
-from fixture_helpers import load_hyperparams_from_fixture
+from fixture_helpers import example_model_inputs
 
 from dataclasses import replace
-from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 import numpy as np
-import pandas as pd
 
 from meldz.model import (
     compute_null_model,
@@ -15,31 +13,31 @@ from meldz.model import (
     estimate_sigma2,
     fit_linedet_grid,
     make_alt_context,
-)
-
-
-FIXTURE = (
-    Path(__file__).resolve().parents[1]
-    / "tests"
-    / "fixtures"
-    / "spec_00033"
+    _background_basis_from_hyperparams,
+    compute_phi_matrix,
 )
 
 
 class Sigma2EstimationTests(unittest.TestCase):
-    def test_null_sigma2_fixture_regression(self):
-        hyperparams, _ = load_hyperparams_from_fixture(FIXTURE)
-        y = pd.read_csv(FIXTURE / "data.csv")["flux"].to_numpy(float)
-
-        self.assertAlmostEqual(
-            estimate_null_sigma2(y, hyperparams),
-            3.128213673565359,
-            places=8,
+    def test_null_sigma2_matches_closed_form_with_constant_background(self):
+        _, hyperparams = example_model_inputs()
+        y = np.array([-2.0, -1.0, 0.0, 1.0, 2.0, 3.0])
+        hyperparams = replace(
+            hyperparams,
+            lambdas=np.linspace(1.0, 1.2, y.size),
+            err=np.full(y.size, 0.4),
+            background_region_labels=None,
+            background_bases_by_region=(),
+            background_knots_by_region=(),
         )
+        # With only an intercept and constant errors, the ML variance is exact.
+        expected = np.var(y) - 0.4**2
+        with patch("meldz.model._background_basis_from_hyperparams", return_value=np.empty((y.size, 0))):
+            actual = estimate_null_sigma2(y, hyperparams)
+        self.assertAlmostEqual(actual, expected, places=6)
 
     def test_fit_estimates_model_specific_variances_by_default(self):
-        hyperparams, _ = load_hyperparams_from_fixture(FIXTURE)
-        y = pd.read_csv(FIXTURE / "data.csv")["flux"].to_numpy(float)
+        y, hyperparams = example_model_inputs()
 
         with (
             patch("meldz.model.estimate_sigma2", return_value=0.4) as alt_estimator,
@@ -62,8 +60,7 @@ class Sigma2EstimationTests(unittest.TestCase):
         self.assertEqual(fit["sigma2_convention"], "model_specific")
 
     def test_fit_retains_explicit_shared_m1_variance_convention(self):
-        hyperparams, _ = load_hyperparams_from_fixture(FIXTURE)
-        y = pd.read_csv(FIXTURE / "data.csv")["flux"].to_numpy(float)
+        y, hyperparams = example_model_inputs()
 
         with (
             patch("meldz.model.estimate_sigma2", return_value=0.4),
@@ -83,8 +80,7 @@ class Sigma2EstimationTests(unittest.TestCase):
         self.assertEqual(fit["sigma2_convention"], "shared_m1")
 
     def test_explicit_sigma2_is_reused_unless_null_value_is_supplied(self):
-        hyperparams, _ = load_hyperparams_from_fixture(FIXTURE)
-        y = pd.read_csv(FIXTURE / "data.csv")["flux"].to_numpy(float)
+        y, hyperparams = example_model_inputs()
 
         with patch("meldz.model.estimate_null_sigma2") as null_estimator:
             fit = fit_linedet_grid(
@@ -101,8 +97,7 @@ class Sigma2EstimationTests(unittest.TestCase):
         self.assertEqual(fit["sigma2_convention"], "shared_m1")
 
     def test_alternative_context_reuses_requested_multiplicative_covariance(self):
-        hyperparams, _ = load_hyperparams_from_fixture(FIXTURE)
-        y = pd.read_csv(FIXTURE / "data.csv")["flux"].to_numpy(float)
+        y, hyperparams = example_model_inputs()
         sigma2 = 2.5
         null_model = compute_null_model(y, hyperparams, sigma2, cov_case=2)
 
@@ -117,8 +112,8 @@ class Sigma2EstimationTests(unittest.TestCase):
         np.testing.assert_allclose(context["Sigma_star_base"], expected)
 
     def test_multiplicative_sigma2_respects_reported_variance_floor(self):
-        hyperparams, _ = load_hyperparams_from_fixture(FIXTURE)
-        y = 0.1 * pd.read_csv(FIXTURE / "data.csv")["flux"].to_numpy(float)
+        y, hyperparams = example_model_inputs()
+        y = 0.1 * y
 
         sigma2 = estimate_sigma2(
             y,
@@ -129,17 +124,38 @@ class Sigma2EstimationTests(unittest.TestCase):
 
         self.assertAlmostEqual(sigma2, 1.0, places=10)
 
-    def test_heteroskedastic_fixture_uses_single_gls_weighting(self):
-        hyperparams, _ = load_hyperparams_from_fixture(FIXTURE)
-        y = pd.read_csv(FIXTURE / "data.csv")["flux"].to_numpy(float)
+    def test_heteroskedastic_profile_likelihood_uses_single_gls_weighting(self):
+        y, hyperparams = example_model_inputs()
+        point = np.array([0.4, 1.87, 1.0])
+        variance = hyperparams.err**2 + point[0]
+        design = np.column_stack([
+            np.ones(y.size),
+            _background_basis_from_hyperparams(hyperparams),
+            compute_phi_matrix(point[1], point[2], hyperparams),
+        ])
+        # An independent weighted least-squares calculation of the full mean
+        # catches weighting the response by inverse variance more than once.
+        sd = np.sqrt(variance)
+        coefficients = np.linalg.lstsq(design / sd[:, None], y / sd, rcond=None)[0]
+        residual = y - design @ coefficients
+        expected = 0.5 * (
+            np.log(2 * np.pi * variance).sum() + np.sum(residual**2 / variance)
+        )
+        checked = []
 
-        sigma2 = estimate_sigma2(y, hyperparams, cov_case=1)
+        def optimizer(objective, x0, method, bounds):
+            value = objective(point)
+            self.assertAlmostEqual(value, expected, places=7)
+            checked.append(value)
+            return SimpleNamespace(success=True, fun=value, x=point, message="checked")
 
-        self.assertAlmostEqual(sigma2, 0.8314499821, places=5)
+        with patch("meldz.model.minimize", side_effect=optimizer):
+            sigma2 = estimate_sigma2(y, hyperparams)
+        self.assertEqual(sigma2, point[0])
+        self.assertEqual(len(checked), 15)
 
     def test_low_scale_spectrum_can_estimate_sigma2_below_legacy_floor(self):
-        hyperparams, _ = load_hyperparams_from_fixture(FIXTURE)
-        y = pd.read_csv(FIXTURE / "data.csv")["flux"].to_numpy(float)
+        y, hyperparams = example_model_inputs()
         scale = 0.1
         scaled_hyperparams = replace(hyperparams, err=scale * hyperparams.err)
 
@@ -149,8 +165,7 @@ class Sigma2EstimationTests(unittest.TestCase):
         self.assertLess(sigma2, 0.2)
 
     def test_scalar_estimator_selects_best_redshift_multistart(self):
-        hyperparams, _ = load_hyperparams_from_fixture(FIXTURE)
-        y = pd.read_csv(FIXTURE / "data.csv")["flux"].to_numpy(float)
+        y, hyperparams = example_model_inputs()
         starts_seen = []
 
         def optimizer(objective, x0, method, bounds):
@@ -186,8 +201,7 @@ class Sigma2EstimationTests(unittest.TestCase):
         self.assertFalse(any(method == "Powell" for method, _ in starts_seen))
 
     def test_scalar_estimator_uses_powell_only_after_all_primary_starts_fail(self):
-        hyperparams, _ = load_hyperparams_from_fixture(FIXTURE)
-        y = pd.read_csv(FIXTURE / "data.csv")["flux"].to_numpy(float)
+        y, hyperparams = example_model_inputs()
         methods_seen = []
 
         def optimizer(objective, x0, method, bounds):

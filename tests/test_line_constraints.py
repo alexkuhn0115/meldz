@@ -1,4 +1,4 @@
-from fixture_helpers import build_legacy_jwst_setup
+from fixture_helpers import example_model_inputs
 
 from dataclasses import replace
 import unittest
@@ -12,14 +12,7 @@ from meldz.model import get_constraints
 
 class LineConstraintTests(unittest.TestCase):
     def setUp(self):
-        data = pd.DataFrame(
-            {
-                "wavelength": [1.0, 1.1, 1.2],
-                "flux": [0.0, 1.0, 0.0],
-                "err": [0.2, 0.2, 0.2],
-            }
-        )
-        self.hyperparams = build_legacy_jwst_setup(data).hyperparams
+        _, self.hyperparams = example_model_inputs()
 
     def _subset(self, indices):
         hp = self.hyperparams
@@ -58,33 +51,32 @@ class LineConstraintTests(unittest.TestCase):
         active_idx = np.array([3, 4, 7])
         D, d = get_constraints(active_idx, self.hyperparams)
 
-        self.assertHasRow(D, [-2.173913, 1.0, 0.0])
-        self.assertHasRow(D, [0.0, -2.86, 1.0])
+        self.assertHasRow(D, [-2.10, 1.0, 0.0])
+        self.assertHasRow(D, [0.0, -2.75, 1.0])
         self.assertEqual(D.shape, (3, 3))
         np.testing.assert_array_equal(d, np.zeros(3))
 
     def test_passage_subset_retains_only_hbeta_halpha_constraint(self):
-        # OII doublet, Hbeta, OIII doublet, Halpha, SIII doublet, PaBeta.
-        hp = self._subset([0, 1, 3, 4, 5, 6, 10, 11, 12])
+        hp = self._subset([self.hyperparams.lines.index(name) for name in ("Hbeta", "Halpha", "PaBeta")])
         active_idx = np.arange(1, len(hp.lab) + 1)
         D, d = get_constraints(active_idx, hp)
 
         hbeta = hp.lines.index("Hbeta")
         halpha = hp.lines.index("Halpha")
         expected = np.zeros(len(active_idx))
-        expected[hbeta] = -2.86
+        expected[hbeta] = -2.75
         expected[halpha] = 1.0
         self.assertHasRow(D, expected)
         self.assertEqual(D.shape, (len(active_idx), len(active_idx)))
-        self.assertFalse(np.any(np.isclose(D, -2.173913)))
+        self.assertFalse(np.any(np.isclose(D, -2.10)))
         np.testing.assert_array_equal(d, np.zeros(len(active_idx)))
 
     def test_reordering_does_not_change_physical_constraint_targets(self):
         hp = self._subset([6, 2, 3])  # Halpha, Hgamma, Hbeta
         D, _ = get_constraints(np.array([1, 2, 3]), hp)
 
-        self.assertHasRow(D, [0.0, -2.173913, 1.0])
-        self.assertHasRow(D, [1.0, 0.0, -2.86])
+        self.assertHasRow(D, [0.0, -2.10, 1.0])
+        self.assertHasRow(D, [1.0, 0.0, -2.75])
         self.assertEqual(D.shape, (3, 3))
 
     def test_revision_setup_uses_conservative_balmer_bounds(self):

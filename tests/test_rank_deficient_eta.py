@@ -1,11 +1,9 @@
-from fixture_helpers import load_hyperparams_from_fixture
+from fixture_helpers import example_model_inputs
 
-from pathlib import Path
 import unittest
 from unittest.mock import patch
 
 import numpy as np
-import pandas as pd
 
 from meldz.model import (
     _solve_eta_posterior,
@@ -18,20 +16,11 @@ from meldz.model import (
 )
 
 
-FIXTURE = (
-    Path(__file__).resolve().parents[1]
-    / "tests"
-    / "fixtures"
-    / "spec_00033"
-)
-
-
 class RankDeficientEtaTests(unittest.TestCase):
     def test_alternative_posterior_mean_matches_direct_gls_expression(self):
-        hyperparams, _ = load_hyperparams_from_fixture(FIXTURE)
-        y = pd.read_csv(FIXTURE / "data.csv")["flux"].to_numpy(float)
-        sigma2 = 0.885860422485822
-        zeta = 1.869
+        y, hyperparams = example_model_inputs()
+        sigma2 = 0.5
+        zeta = 1.87
         delta = 1.0
         null_model = compute_null_model(y, hyperparams, sigma2, cov_case=1)
 
