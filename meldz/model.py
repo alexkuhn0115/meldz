@@ -7,7 +7,7 @@ import pandas as pd
 from patsy import dmatrix
 from scipy.linalg import cho_factor, cho_solve, helmert
 from scipy.optimize import minimize, minimize_scalar
-from scipy.special import expit, logsumexp, ndtr
+from scipy.special import logsumexp, ndtr
 from scipy.stats import beta, multivariate_normal, norm, truncnorm as scipy_truncnorm
 
 from meldz.quadrature import validated_quadrature_weights
@@ -28,43 +28,6 @@ SIGMA2_PRIMARY_OPTIMIZER = "L-BFGS-B"
 SIGMA2_FALLBACK_OPTIMIZER = "Powell"
 TRUNCATED_MVN_REJECTION_MAX_DRAWS = 10000
 TRUNCATED_MVN_GIBBS_BURNIN = 100
-
-
-def _validate_prior_prob_alt(prior_prob_alt):
-    prior_prob_alt = float(prior_prob_alt)
-    if not 0.0 < prior_prob_alt < 1.0:
-        raise ValueError("prior_prob_alt must be between 0 and 1")
-    return prior_prob_alt
-
-
-def posterior_odds_summary(log_BF, prior_prob_alt=0.1):
-    prior_prob_alt = _validate_prior_prob_alt(prior_prob_alt)
-    prior_prob_null = 1.0 - prior_prob_alt
-    log_prior_odds_alt_vs_null = np.log(prior_prob_alt) - np.log(prior_prob_null)
-    log_BF_detection_threshold = np.log(prior_prob_null) - np.log(prior_prob_alt)
-    log_posterior_odds = float(log_BF) + log_prior_odds_alt_vs_null
-    posterior_prob_alt = float(expit(log_posterior_odds))
-    posterior_prob_null = 1.0 - posterior_prob_alt
-    return {
-        "prior_prob_alt": prior_prob_alt,
-        "prior_prob_null": prior_prob_null,
-        "log_prior_odds_alt_vs_null": float(log_prior_odds_alt_vs_null),
-        "log_BF_detection_threshold": float(log_BF_detection_threshold),
-        "log_posterior_odds": float(log_posterior_odds),
-        "posterior_prob_alt": posterior_prob_alt,
-        "posterior_prob_null": posterior_prob_null,
-        "detected": bool(log_posterior_odds > 1.0e-12),
-    }
-
-
-def posterior_odds_sensitivity(log_BF, prior_prob_alt_grid=None):
-    if prior_prob_alt_grid is None:
-        prior_prob_alt_grid = np.linspace(0.01, 0.99, 99)
-    rows = [
-        {"log_BF": float(log_BF), **posterior_odds_summary(log_BF, prior)}
-        for prior in prior_prob_alt_grid
-    ]
-    return pd.DataFrame(rows)
 
 
 def _resolve_parallel_blas_threads(n_jobs, blas_threads):
@@ -232,43 +195,6 @@ class Hyperparams:
 
 def lab_to_shift(lab, z):
     return (1.0 + z) * np.asarray(lab, dtype=float)
-
-
-def load_hyperparams_from_fixture(spec_dir):
-    spec_dir = str(spec_dir)
-    data = pd.read_csv(f"{spec_dir}/data.csv")
-    lab_lines = pd.read_csv(f"{spec_dir}/lab_lines.csv")
-    line_priors = pd.read_csv(f"{spec_dir}/line_priors.csv")
-    scalars = pd.read_csv(f"{spec_dir}/hyperparams_scalars.csv").iloc[0]
-    missing = pd.read_csv(f"{spec_dir}/missing_intervals.csv")
-    bg_basis = pd.read_csv(f"{spec_dir}/bg_basis.csv").to_numpy()
-
-    return Hyperparams(
-        lambdas=data["wavelength"].to_numpy(float),
-        err=data["error"].to_numpy(float),
-        lab=lab_lines["lab_wavelength"].to_numpy(float),
-        lines=lab_lines["line_name"].astype(str).tolist(),
-        eta_fac=lab_lines["eta_fac"].to_numpy(float),
-        eta_parent_ind=lab_lines["eta_parent_ind"].to_numpy(int),
-        lab_free_ind=np.where(lab_lines["is_free"].to_numpy(bool))[0] + 1,
-        lab_fix_ind=np.where(lab_lines["is_fixed"].to_numpy(bool))[0] + 1,
-        n_bases=int(scalars["n_bases"]),
-        degree=int(scalars["degree"]),
-        zmin=float(scalars["zmin"]),
-        zmax=float(scalars["zmax"]),
-        lower=float(scalars["l"]),
-        upper=float(scalars["u"]),
-        missing_intervals=missing[["lower", "upper"]].to_numpy(float),
-        a0=float(scalars["a0"]),
-        b0=float(scalars["b0"]),
-        a1=float(scalars["a1"]),
-        b1=float(scalars["b1"]),
-        a4=float(scalars["a4"]),
-        b4=float(scalars["b4"]),
-        a2_vec=line_priors["a2"].to_numpy(float),
-        b2_vec=line_priors["b2"].to_numpy(float),
-        minimum_ratio_constraints=SUBMITTED_MINIMUM_RATIO_CONSTRAINTS,
-    ), bg_basis
 
 
 def get_active(lambdas, z_grid, hyperparams):

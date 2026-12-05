@@ -7,11 +7,8 @@ from scipy.special import logsumexp
 
 import meldz
 from meldz.model_comparison import (
-    DEFAULT_COMPONENT_PRIORS,
     DEFAULT_NUISANCE_LOCATION_STEP_UM,
     build_observed_location_grid,
-    component_posterior,
-    fit_composite_linedet,
     fit_one_nuisance_feature,
     make_nuisance_hyperparams,
 )
@@ -20,12 +17,8 @@ from meldz.presets import build_jwst_setup
 
 
 class ObservedSupportGridTest(unittest.TestCase):
-    def test_defaults_drive_the_documented_candidate_comparison(self):
+    def test_default_free_feature_location_spacing(self):
         self.assertEqual(DEFAULT_NUISANCE_LOCATION_STEP_UM, 0.000375)
-        self.assertEqual(
-            dict(DEFAULT_COMPONENT_PRIORS),
-            {"M00": 0.8, "M01": 0.1, "M1": 0.1},
-        )
 
     def test_grid_excludes_gaps_and_normalizes_support_mass(self):
         wavelength = np.array([1.000, 1.004, 1.012, 1.016, 1.100, 1.104])
@@ -45,17 +38,6 @@ class ObservedSupportGridTest(unittest.TestCase):
         singleton = grid.loc[grid.segment == 0]
         self.assertEqual(singleton.mu.tolist(), [1.000])
         self.assertGreater(float(singleton.iloc[0].prior_weight), 0.0)
-
-
-class ComponentPosteriorTest(unittest.TestCase):
-    def test_extreme_log_evidences_normalize_stably(self):
-        result = component_posterior(
-            {"M00": -2000.0, "M01": -1000.0, "M1": 0.0},
-            DEFAULT_COMPONENT_PRIORS,
-        )
-
-        self.assertAlmostEqual(sum(result.values()), 1.0)
-        self.assertEqual(result["M1"], 1.0)
 
 
 def toy_spectrum():
@@ -197,99 +179,6 @@ class OneFeatureEvidenceTest(unittest.TestCase):
         self.assertAlmostEqual(
             float(serial["delta_posterior"].post_weight.sum()), 1.0, places=10
         )
-
-
-class CompositeFitTest(unittest.TestCase):
-    def setUp(self):
-        self.data = toy_spectrum()
-        self.setup = build_jwst_setup(
-            self.data,
-            zeta_grid=np.array([0.5]),
-            delta_grid=np.array([1.0, 1.5]),
-        )
-        self.y = self.data["flux"].to_numpy(float)
-
-    def test_fit_combines_components_and_preserves_conditional_redshift(self):
-        zeta_posterior = pd.DataFrame(
-            {"zeta": [0.5], "post_weight": [1.0]}
-        )
-        structured = {
-            "log_BF": 3.0,
-            "log_evidence_alt": -7.0,
-            "log_evidence_null": -10.0,
-            "sigma2_alt": 0.5,
-            "zeta_posterior": zeta_posterior,
-        }
-        nuisance = {
-            "log_m00": -10.0,
-            "log_m01": -8.0,
-            "mu_hat": 1.5,
-            "delta_hat": 1.0,
-            "parameter_grid": pd.DataFrame({"mu": [1.5]}),
-            "mu_posterior": pd.DataFrame({"mu": [1.5], "post_weight": [1.0]}),
-            "delta_posterior": pd.DataFrame(
-                {"delta": [1.0], "post_weight": [1.0]}
-            ),
-            "n_parameter_rows": 1,
-            "n_successful_rows": 1,
-            "runtime_seconds": 0.1,
-        }
-        with patch(
-            "meldz.model_comparison.fit_linedet_grid", return_value=structured
-        ) as structured_fit, patch(
-            "meldz.model_comparison.fit_one_nuisance_feature",
-            return_value=nuisance,
-        ) as nuisance_fit:
-            result = fit_composite_linedet(
-                self.y,
-                self.setup.hyperparams,
-                self.setup.zeta_grid,
-                self.setup.delta_grid,
-                delta_prior_weights=np.array([0.8, 0.2]),
-            )
-
-        self.assertEqual(result["log_evidence_m00"], -10.0)
-        self.assertEqual(result["log_evidence_m01"], -8.0)
-        self.assertEqual(result["log_evidence_m1"], -7.0)
-        self.assertAlmostEqual(
-            result["posterior_probability_m00"]
-            + result["posterior_probability_m01"]
-            + result["posterior_probability_m1"],
-            1.0,
-        )
-        self.assertIs(result["zeta_posterior"], zeta_posterior)
-        structured_fit.assert_called_once()
-        nuisance_fit.assert_called_once()
-        np.testing.assert_allclose(
-            structured_fit.call_args.kwargs["delta_prior_weights"],
-            [0.8, 0.2],
-        )
-        np.testing.assert_allclose(
-            nuisance_fit.call_args.kwargs["delta_prior_weights"],
-            [0.8, 0.2],
-        )
-
-    def test_fit_requires_shared_m1_variance(self):
-        with self.assertRaisesRegex(ValueError, "shared_m1"):
-            fit_composite_linedet(
-                self.y,
-                self.setup.hyperparams,
-                self.setup.zeta_grid,
-                self.setup.delta_grid,
-                sigma2_convention="model_specific",
-            )
-        with self.assertRaisesRegex(ValueError, "shared_m1"):
-            fit_composite_linedet(
-                self.y,
-                self.setup.hyperparams,
-                self.setup.zeta_grid,
-                self.setup.delta_grid,
-                sigma2=0.5,
-                sigma2_null=0.7,
-            )
-
-    def test_top_level_fit_uses_four_models(self):
-        self.assertIs(meldz.fit, meldz.fit_four_models)
 
 
 if __name__ == "__main__":

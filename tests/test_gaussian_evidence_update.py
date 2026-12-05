@@ -1,3 +1,5 @@
+from fixture_helpers import load_hyperparams_from_fixture
+
 """Evidence equivalence and numerical fallback checks for the orthogonal Gaussian update."""
 from pathlib import Path
 import unittest
@@ -11,7 +13,7 @@ FIXTURE = Path(__file__).resolve().parents[1] / "tests/fixtures/spec_00033"
 
 class GaussianEvidenceUpdateTests(unittest.TestCase):
     def setUp(self):
-        self.hp, _ = model.load_hyperparams_from_fixture(FIXTURE)
+        self.hp, _ = load_hyperparams_from_fixture(FIXTURE)
         self.y = pd.read_csv(FIXTURE / "data.csv").flux.to_numpy(float)
 
     def dense_reference(self, y, hp, sigma2, cov_case):

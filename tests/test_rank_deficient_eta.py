@@ -1,3 +1,5 @@
+from fixture_helpers import load_hyperparams_from_fixture
+
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -12,7 +14,6 @@ from meldz.model import (
     compute_null_model,
     compute_phi_matrix,
     get_active,
-    load_hyperparams_from_fixture,
     truncated_mvn_mean,
 )
 

@@ -1,3 +1,5 @@
+from fixture_helpers import load_hyperparams_from_fixture
+
 import unittest
 from pathlib import Path
 import sys
@@ -10,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import meldz
-from meldz.model import get_active, load_hyperparams_from_fixture, make_background_basis
+from meldz.model import get_active, make_background_basis
 
 
 class JWSTSetupTests(unittest.TestCase):

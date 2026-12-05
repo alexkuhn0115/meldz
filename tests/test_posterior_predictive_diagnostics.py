@@ -262,7 +262,7 @@ class PosteriorPredictiveSamplerTest(unittest.TestCase):
             y,
             hyperparams,
             fit,
-            model="M1",
+            model="MZ",
             n_draws=10,
             seed=29,
             delta_grid=delta_grid,
@@ -301,54 +301,19 @@ class PosteriorPredictiveApiTest(unittest.TestCase):
             plot_posterior_predictive_diagnostics,
         )
 
-    def test_selected_model_routes_at_log_nine_without_changing_fit(self):
+    def test_selected_model_uses_four_model_probabilities_not_smooth_bayes_factor(self):
         y, hyperparams, fit, delta_grid = PosteriorPredictiveSamplerTest.make_fit()
-        threshold_fit = dict(fit)
-        threshold_fit.pop("structured_detected", None)
-        threshold_fit["log_BF"] = float(np.log(9.0))
-        original_log_bf = threshold_fit["log_BF"]
+        feature_fit = dict(fit, selected_model="MF", log_BF=1000.0, detected=False)
+        original_probabilities = dict(feature_fit["model_probabilities"])
 
-        alternative = posterior_predictive_check(
-            y,
-            hyperparams,
-            threshold_fit,
-            n_draws=4,
-            seed=31,
-            delta_grid=delta_grid,
-        )
-        below_fit = dict(threshold_fit)
-        below_fit["log_BF"] = float(np.log(9.0) - 1.0e-12)
-        null = posterior_predictive_check(
-            y,
-            hyperparams,
-            below_fit,
-            n_draws=4,
-            seed=31,
+        diagnostic = posterior_predictive_check(
+            y, hyperparams, feature_fit, n_draws=4, seed=31,
             delta_grid=delta_grid,
         )
 
-        self.assertEqual(alternative["summary"]["selected_model"], "M1")
-        self.assertEqual(null["summary"]["selected_model"], "M0")
-        self.assertGreaterEqual(alternative["summary"]["eta_effective_draws"], 4)
-        self.assertEqual(null["summary"]["eta_effective_draws"], 4.0)
-        self.assertEqual(threshold_fit["log_BF"], original_log_bf)
-
-    def test_composite_decision_overrides_large_smooth_only_bayes_factor(self):
-        y, hyperparams, fit, delta_grid = PosteriorPredictiveSamplerTest.make_fit()
-        composite_null = dict(fit)
-        composite_null["structured_detected"] = False
-        composite_null["log_BF"] = 1000.0
-
-        result = posterior_predictive_check(
-            y,
-            hyperparams,
-            composite_null,
-            n_draws=4,
-            seed=31,
-            delta_grid=delta_grid,
-        )
-
-        self.assertEqual(result["summary"]["selected_model"], "M0")
+        self.assertEqual(diagnostic["summary"]["selected_model"], "MF")
+        self.assertEqual(feature_fit["model_probabilities"], original_probabilities)
+        self.assertEqual(feature_fit["log_BF"], 1000.0)
 
     def test_explicit_model_override_and_metadata(self):
         y, hyperparams, fit, delta_grid = PosteriorPredictiveSamplerTest.make_fit()
@@ -357,14 +322,14 @@ class PosteriorPredictiveApiTest(unittest.TestCase):
             y,
             hyperparams,
             fit,
-            model="M0",
+            model="MB",
             n_draws=5,
             seed=37,
             delta_grid=delta_grid,
             segment_labels=np.array(["one"] * y.size),
         )
 
-        self.assertEqual(result["summary"]["selected_model"], "M0")
+        self.assertEqual(result["summary"]["selected_model"], "MB")
         self.assertEqual(result["summary"]["n_draws"], 5)
         self.assertEqual(result["summary"]["seed"], 37)
         self.assertEqual(len(result["wavelength"]), y.size)
@@ -384,7 +349,8 @@ class PosteriorPredictiveApiTest(unittest.TestCase):
             ppc_seed=41,
         )
 
-        self.assertIn("log_BF", result["fit"])
+        self.assertEqual(set(result["fit"]["model_probabilities"]), {"MB", "MF", "MD", "MZ"})
+        self.assertEqual(result["diagnostics"]["summary"]["selected_model"], result["fit"]["selected_model"])
         self.assertEqual(result["diagnostics"]["summary"]["n_draws"], 4)
 
     def test_fit_and_check_exposes_relaxed_eta_ess_policy(self):

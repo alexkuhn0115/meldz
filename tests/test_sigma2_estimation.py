@@ -1,3 +1,5 @@
+from fixture_helpers import load_hyperparams_from_fixture
+
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,7 +14,6 @@ from meldz.model import (
     estimate_null_sigma2,
     estimate_sigma2,
     fit_linedet_grid,
-    load_hyperparams_from_fixture,
     make_alt_context,
 )
 

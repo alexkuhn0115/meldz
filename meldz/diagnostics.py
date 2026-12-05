@@ -18,7 +18,7 @@ from meldz.model import (
     sample_truncated_mvn_linear,
     truncated_eta_mean_from_alt_result,
 )
-from meldz.model_comparison import fit_composite_linedet
+from meldz.model_comparison import fit_four_models
 
 
 def residual_discrepancies(residuals):
@@ -375,27 +375,21 @@ def posterior_predictive_check(
     require_full_eta_ess=True,
 ):
     """Run global and wavelength-local posterior predictive checks."""
-    if model not in {"selected", "M0", "M1"}:
-        raise ValueError("model must be 'selected', 'M0', or 'M1'")
-    selected_model = model
-    if selected_model == "selected":
-        selected_alternative = (
-            bool(fit_result["structured_detected"])
-            if "structured_detected" in fit_result
-            else float(fit_result["log_BF"]) >= float(np.log(9.0))
-        )
-        selected_model = "M1" if selected_alternative else "M0"
-    sampled = sample_model_posterior_predictive(
+    if model not in {"selected", "MB", "MF", "MD", "MZ"}:
+        raise ValueError("model must be 'selected', 'MB', 'MF', 'MD', or 'MZ'")
+    if int(cov_case) != 1:
+        raise ValueError("posterior predictive diagnostics support only cov_case=1")
+    selected_model = fit_result["selected_model"] if model == "selected" else model
+    sampled = sample_four_model_predictive(
         y,
         hyperparams,
         fit_result,
-        model=selected_model,
+        component=selected_model,
         n_draws=n_draws,
         seed=seed,
         delta_grid=delta_grid,
         delta_prior_weights=delta_prior_weights,
-        cov_case=cov_case,
-        require_full_eta_ess=require_full_eta_ess,
+        minimum_effective_draws=n_draws if require_full_eta_ess else 0,
     )
     diagnostic = summarize_posterior_predictive(
         y,
@@ -442,10 +436,10 @@ def fit_and_check(
     segment_labels=None,
     **fit_kwargs,
 ):
-    """Fit a MELDz model and run its posterior predictive diagnostics."""
+    """Fit all four models and check the selected or specified component."""
     if int(fit_kwargs.get("cov_case", 1)) != 1:
         raise ValueError("posterior predictive diagnostics support only cov_case=1")
-    fit_result = fit_composite_linedet(
+    fit_result = fit_four_models(
         y,
         hyperparams,
         zeta_grid,

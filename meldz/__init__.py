@@ -19,8 +19,6 @@ from meldz.model import (
     fit_linedet_grid,
     hpd_grid_multimodal,
     make_alt_context,
-    posterior_odds_sensitivity,
-    posterior_odds_summary,
     posterior_predictive_summary,
     sample_posterior_parameters,
     sample_posterior_predictive,
@@ -45,14 +43,13 @@ from meldz.diagnostics import (
     residual_discrepancies,
     summarize_posterior_predictive,
 )
-from meldz.model_comparison import fit_composite_linedet, fit_four_models
+from meldz.model_comparison import fit_four_models
 from meldz.quadrature import uniform_gauss_legendre_rule, uniform_midpoint_rule
 from meldz.plotting import (
     plot_fitted_spectrum,
     plot_eta_activation,
     plot_mode_corners,
     plot_posterior_corner,
-    plot_posterior_odds_sensitivity,
     plot_posterior_predictive,
     plot_posterior_predictive_diagnostics,
     plot_predictive_spectrum,
@@ -92,7 +89,6 @@ __all__ = [
     "fit",
     "fit_and_check",
     "sample_four_model_predictive",
-    "fit_composite_linedet",
     "fit_four_models",
     "fit_linedet_grid",
     "hpd_grid_multimodal",
@@ -104,7 +100,6 @@ __all__ = [
     "plot_fitted_spectrum",
     "plot_mode_corners",
     "plot_posterior_corner",
-    "plot_posterior_odds_sensitivity",
     "plot_posterior_predictive",
     "plot_posterior_predictive_diagnostics",
     "plot_predictive_spectrum",
@@ -114,8 +109,6 @@ __all__ = [
     "plot_redshift_eta_summary",
     "plot_spectrum",
     "use_plot_style",
-    "posterior_odds_sensitivity",
-    "posterior_odds_summary",
     "posterior_predictive_check",
     "posterior_predictive_summary",
     "prepare_grizli_spec1d_batch",
