@@ -201,39 +201,17 @@ def fit_linedet_grid(
     delta_prior_weights=None,
 ):
     blas_threads = _resolve_parallel_blas_threads(n_jobs, blas_threads)
-    if sigma2_convention not in {"model_specific", "shared_m1"}:
-        raise ValueError(
-            "sigma2_convention must be 'model_specific' or 'shared_m1'"
-        )
-    if sigma2 is None:
-        sigma2 = estimate_sigma2(
-            y,
-            hyperparams,
-            cov_case=cov_case,
-            sigma2_lower_bound=sigma2_lower_bound,
-        )
-        sigma2_source = "estimated"
-    else:
-        sigma2 = float(sigma2)
-        sigma2_source = "provided"
-    sigma2_alt = float(sigma2)
-    if sigma2_null is not None:
-        sigma2_null = float(sigma2_null)
-        sigma2_null_source = "provided"
-        sigma2_convention_used = "model_specific"
-    elif sigma2_source == "provided" or sigma2_convention == "shared_m1":
-        sigma2_null = sigma2_alt
-        sigma2_null_source = "reused_m1"
-        sigma2_convention_used = "shared_m1"
-    else:
-        sigma2_null = estimate_null_sigma2(
-            y,
-            hyperparams,
-            cov_case=cov_case,
-            sigma2_lower_bound=sigma2_lower_bound,
-        )
-        sigma2_null_source = "estimated"
-        sigma2_convention_used = "model_specific"
+    variances = _resolve_fit_variances(
+        y,
+        hyperparams,
+        sigma2=sigma2,
+        sigma2_null=sigma2_null,
+        sigma2_convention=sigma2_convention,
+        cov_case=cov_case,
+        sigma2_lower_bound=sigma2_lower_bound,
+    )
+    sigma2_alt = variances["sigma2_alt"]
+    sigma2_null = variances["sigma2_null"]
 
     zeta_grid = np.asarray(zeta_grid, dtype=float)
     delta_grid = np.asarray(delta_grid, dtype=float)
@@ -250,16 +228,14 @@ def fit_linedet_grid(
         sigma2=sigma2_alt,
         cov_case=cov_case,
     )
-    null_model = (
-        alt_model
-        if sigma2_null == sigma2_alt
-        else compute_null_model(
+    null_model = alt_model
+    if sigma2_null != sigma2_alt:
+        null_model = compute_null_model(
             y,
             hyperparams,
             sigma2=sigma2_null,
             cov_case=cov_case,
         )
-    )
     evaluated = evaluate_param_grid_rows(
         y,
         hyperparams,
@@ -341,12 +317,7 @@ def fit_linedet_grid(
         "param_grid": evaluated,
         "null_model": null_model,
         "alt_model": alt_model,
-        "sigma2": sigma2_alt,
-        "sigma2_alt": sigma2_alt,
-        "sigma2_null": float(sigma2_null),
-        "sigma2_convention": sigma2_convention_used,
-        "sigma2_source": sigma2_source,
-        "sigma2_null_source": sigma2_null_source,
+        **variances,
     }
 
 
@@ -1163,6 +1134,66 @@ def _require_finite_truncated_mean(value, backend):
 
 
 # Variance estimation
+
+
+def _resolve_fit_variances(
+    y,
+    hyperparams,
+    *,
+    sigma2,
+    sigma2_null,
+    sigma2_convention,
+    cov_case,
+    sigma2_lower_bound,
+):
+    """Resolve supplied or estimated variances and record how they were chosen.
+
+    An explicit null variance takes precedence. Otherwise, reuse a supplied
+    emission-line variance or the requested shared estimate; only the
+    model-specific convention estimates a separate background variance.
+    """
+    if sigma2_convention not in {"model_specific", "shared_m1"}:
+        raise ValueError(
+            "sigma2_convention must be 'model_specific' or 'shared_m1'"
+        )
+    if sigma2 is None:
+        sigma2 = estimate_sigma2(
+            y,
+            hyperparams,
+            cov_case=cov_case,
+            sigma2_lower_bound=sigma2_lower_bound,
+        )
+        sigma2_source = "estimated"
+    else:
+        sigma2 = float(sigma2)
+        sigma2_source = "provided"
+    sigma2_alt = float(sigma2)
+    if sigma2_null is not None:
+        sigma2_null = float(sigma2_null)
+        sigma2_null_source = "provided"
+        sigma2_convention_used = "model_specific"
+    elif sigma2_source == "provided" or sigma2_convention == "shared_m1":
+        sigma2_null = sigma2_alt
+        sigma2_null_source = "reused_m1"
+        sigma2_convention_used = "shared_m1"
+    else:
+        sigma2_null = estimate_null_sigma2(
+            y,
+            hyperparams,
+            cov_case=cov_case,
+            sigma2_lower_bound=sigma2_lower_bound,
+        )
+        sigma2_null_source = "estimated"
+        sigma2_convention_used = "model_specific"
+
+    return {
+        "sigma2": sigma2_alt,
+        "sigma2_alt": sigma2_alt,
+        "sigma2_null": float(sigma2_null),
+        "sigma2_convention": sigma2_convention_used,
+        "sigma2_source": sigma2_source,
+        "sigma2_null_source": sigma2_null_source,
+    }
 
 
 def estimate_sigma2(
