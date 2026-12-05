@@ -71,11 +71,11 @@ applies. The default reporting rule requires `p(MZ) > 0.9973`.
 
 ## Documentation
 
-- [Batch walkthrough](examples/jwst_meldz_example.ipynb):
-  load three synthetic FITS spectra, fit all four models, and inspect model
-  probabilities, redshift uncertainty, fitted spectra, and predictive checks.
-- [JWST/NIRISS workflow](examples/README.md): input preparation, configuration,
-  outputs, and parallel fitting.
+[Batch walkthrough](examples/jwst_meldz_example.ipynb):
+load three synthetic FITS spectra, fit all four models, and inspect model
+probabilities, redshift uncertainty, fitted spectra, and predictive checks.
+The notebook also covers input requirements, configuration, and parallel fitting
+with your own data.
 
 ## Citation
 
